@@ -1,0 +1,441 @@
+import type { DictationMode } from '../../shared/types';
+
+export interface CleanupOptions {
+  targetLanguage: 'english' | 'turkish' | 'auto';
+}
+
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+const TURKISH_SEY_PROTECTED_PREV_WORDS = new Set([
+  'bir',
+  'her',
+  'hiçbir',
+  'hicbir',
+  'başka',
+  'baska',
+  'öyle',
+  'oyle',
+  'böyle',
+  'boyle',
+  'şöyle',
+  'soyle',
+  'çok',
+  'cok',
+  'tek',
+  'aynı',
+  'ayni',
+  'bazı',
+  'bazi',
+  'bu',
+  'şu',
+  'su',
+  'o',
+  'ne',
+  'hangi',
+  'kaç',
+  'kac',
+]);
+
+const DOUBLED_WORD_EXCEPTIONS = new Set(['ha', 'bye', 'blah', 'no', 'very', 'çok', 'yavaş', 'hızlı', 'güzel']);
+
+const SELF_CORRECTION_MARKERS = [
+  'sorry,?\\s*i mean',
+  'no,\\s*actually',
+  'no\\s+actually',
+  'no,\\s*sorry',
+  'no\\s+sorry',
+  'wait,\\s*no',
+  'wait\\s+no',
+  'no,\\s*wait',
+  'no\\s+wait',
+  'actually,\\s*no',
+  'actually\\s+no',
+  'i mean,\\s*no',
+  'i mean\\s+no',
+  'hayır,\\s*pardon',
+  'hayır\\s+pardon',
+  'hayir,\\s*pardon',
+  'hayir\\s+pardon',
+  'hayır,\\s*aslında',
+  'hayır\\s+aslında',
+  'yok,\\s*hayır',
+  'yok\\s+hayır',
+  'yok,\\s*pardon',
+  'yok\\s+pardon',
+  'pardon,?\\s*yani',
+];
+
+const SELF_CORRECTION_REGEX = new RegExp(
+  `[,;:\\-]?\\s+\\b(${SELF_CORRECTION_MARKERS.join('|')})\\b[,;:\\-]?\\s+`,
+  'iu',
+);
+
+function normalizeToken(token: string): string {
+  return token
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '')
+    .toLocaleLowerCase('tr-TR');
+}
+
+/**
+ * Resolves explicit mid-sentence spoken self-corrections like:
+ * - "Let's meet on Tuesday, no sorry on Wednesday for sprint planning"
+ * - "at two o'clock, no actually at three o'clock"
+ * - "Deploy to staging, sorry I mean production"
+ * - "Saat ikide, hayır pardon saat üçte buluşalım"
+ * - "Salı günü, yok hayır çarşamba günü toplantı yapalım"
+ */
+function resolveSelfCorrections(text: string): string {
+  let current = text;
+
+  for (let pass = 0; pass < 4; pass++) {
+    const match = SELF_CORRECTION_REGEX.exec(current);
+    if (!match || match.index === undefined) {
+      break;
+    }
+
+    const beforeMarker = current.slice(0, match.index);
+    const afterMarker = current.slice(match.index + match[0].length);
+    if (!afterMarker.trim()) {
+      current = beforeMarker.trim();
+      continue;
+    }
+
+    // Limit left repair scope to the current sentence
+    const lastBoundary = Math.max(
+      beforeMarker.lastIndexOf('.'),
+      beforeMarker.lastIndexOf('!'),
+      beforeMarker.lastIndexOf('?'),
+    );
+    const sentencePrefix = lastBoundary >= 0 ? beforeMarker.slice(0, lastBoundary + 1) : '';
+    const activeClause = (lastBoundary >= 0 ? beforeMarker.slice(lastBoundary + 1) : beforeMarker).trimEnd();
+
+    const leftWords = activeClause.trim().split(/\s+/).filter(Boolean);
+    const rightWords = afterMarker.trim().split(/\s+/).filter(Boolean);
+
+    if (leftWords.length === 0 || rightWords.length === 0) {
+      current = `${beforeMarker} ${afterMarker}`;
+      continue;
+    }
+
+    const rightFirstNorm = normalizeToken(rightWords[0]);
+    const rightSecondNorm = rightWords.length > 1 ? normalizeToken(rightWords[1]) : '';
+
+    // Strategy 1: Align matching leading anchor within the last 6 tokens (e.g. "on Tuesday" -> "on Wednesday", "saat ikide" -> "saat üçte")
+    let cutIndex = -1;
+    const searchStart = Math.max(0, leftWords.length - 6);
+    for (let i = leftWords.length - 1; i >= searchStart; i--) {
+      const leftNorm = normalizeToken(leftWords[i]);
+      if (leftNorm && leftNorm === rightFirstNorm) {
+        cutIndex = i;
+        break;
+      }
+    }
+
+    // Strategy 2: Align parallel 2-word phrase when second token matches (e.g. "Salı günü" -> "çarşamba günü")
+    if (cutIndex === -1 && rightSecondNorm && leftWords.length >= 2) {
+      const leftLastNorm = normalizeToken(leftWords[leftWords.length - 1]);
+      if (leftLastNorm && leftLastNorm === rightSecondNorm) {
+        cutIndex = leftWords.length - 2;
+      }
+    }
+
+    // Strategy 3: Fallback — replace after comma inside last 3 words, or replace the single last wrong token
+    if (cutIndex === -1) {
+      const commaSearchStart = Math.max(0, leftWords.length - 3);
+      let foundCommaSlice = -1;
+      for (let i = leftWords.length - 2; i >= commaSearchStart; i--) {
+        if (leftWords[i].endsWith(',')) {
+          foundCommaSlice = i + 1;
+          break;
+        }
+      }
+      cutIndex = foundCommaSlice !== -1 ? foundCommaSlice : leftWords.length - 1;
+    }
+
+    const keptLeft = leftWords.slice(0, cutIndex).join(' ');
+    const joinedLeft = [sentencePrefix.trim(), keptLeft].filter(Boolean).join(' ');
+    current = [joinedLeft, afterMarker.trim()].filter(Boolean).join(' ');
+  }
+
+  return current;
+}
+
+function stripFillers(text: string): string {
+  let out = text;
+
+  // Strip English & international hesitation fillers
+  out = out.replace(/(?:^|[\s,]+)\b(?:uh+|um+|erm+|er+|uhh+|umm+|hmm+|emm+)\b(?=[,\s.!?]|$)/giu, ' ');
+
+  // Strip elongated Turkish hesitation sounds (requires 2+ ı or 3+ e/ö/m so valid words like "o", "e" are safe)
+  out = out.replace(/(?:^|[\s,]+)\b(?:ı{2,}|e{3,}|ö{3,}|m{3,})\b(?=[,\s.!?]|$)/giu, ' ');
+
+  // Strip parenthetical "you know"
+  out = out.replace(/(?:^|,\s*|\s+)you know(?=[,\s.!?]|$)/giu, (m) => (m.startsWith(',') ? ',' : ' '));
+
+  // Strip leading, comma-isolated, or trailing "I mean" filler (keeping mid-sentence uses like "what I mean is")
+  out = out.replace(/^I mean[,\s]+/iu, '');
+  out = out.replace(/,\s*\bI mean\b\s*,/giu, ',');
+  out = out.replace(/(?:,\s*|\s+)\bI mean\b\s*([.!?]*)$/iu, '$1');
+
+  // Strip leading/comma-isolated Turkish "yani" and "hani"
+  out = out.replace(/^(?:yani|hani)[,\s]+/iu, '');
+  out = out.replace(/([.!?]\s+)(?:yani|hani)[,\s]+/giu, '$1');
+  out = out.replace(/,\s*(?:yani|hani)(?=[,\s.!?]|$)/giu, '');
+  out = out.replace(/\s+(?:yani|hani)\s*([.!?]*)$/iu, '$1');
+
+  // Strip "yani şey" / "şey yani" filler clusters
+  out = out.replace(/\b(?:yani\s+şey|şey\s+yani)\b[,\s]*/giu, ' ');
+
+  // Strip standalone filler "şey" ONLY when NOT preceded by Turkish determiners/quantifiers
+  const tokens = out.split(/\s+/).filter(Boolean);
+  const filteredTokens: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const rawTok = tokens[i];
+    const cleanTok = rawTok.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    const lowerTok = cleanTok.toLocaleLowerCase('tr-TR');
+
+    if (lowerTok === 'şey' || lowerTok === 'sey') {
+      const prevRaw = filteredTokens.length > 0 ? filteredTokens[filteredTokens.length - 1] : '';
+      const prevNorm = normalizeToken(prevRaw);
+      const isProtected = prevNorm !== '' && TURKISH_SEY_PROTECTED_PREV_WORDS.has(prevNorm);
+
+      // Also keep if it looks like a deliberate predicate ("tek şey", "güzel bir şey" -> "bir" handles it;
+      // if preceded by comma/nothing or filler, drop it)
+      if (!isProtected) {
+        const trailingPunct = rawTok.match(/[.,!?]+$/)?.[0] ?? '';
+        if (trailingPunct && filteredTokens.length > 0 && !/[.,!?]$/.test(filteredTokens[filteredTokens.length - 1])) {
+          // Only attach sentence-ending punctuation, ignore orphaned comma from "Şey,"
+          if (trailingPunct !== ',') {
+            filteredTokens[filteredTokens.length - 1] += trailingPunct;
+          }
+        }
+        continue;
+      }
+    }
+
+    filteredTokens.push(rawTok);
+  }
+
+  return filteredTokens.join(' ');
+}
+
+function collapseStutters(text: string): string {
+  // Collapse adjacent identical words (case-insensitive) e.g. "the the", "let's let's", "ben ben"
+  let prev = '';
+  let curr = text;
+  while (curr !== prev) {
+    prev = curr;
+    curr = curr.replace(
+      /\b([\p{L}\p{N}'’]+)\s+\1\b/giu,
+      (full, word: string) => {
+        if (DOUBLED_WORD_EXCEPTIONS.has(word.toLocaleLowerCase('tr-TR'))) {
+          return full;
+        }
+        return word;
+      },
+    );
+  }
+  return curr;
+}
+
+const TECH_CANONICAL_TERMS: Array<[RegExp, string]> = [
+  [/\bgithub\b/gi, 'GitHub'],
+  [/\btypescript\b/gi, 'TypeScript'],
+  [/\bjavascript\b/gi, 'JavaScript'],
+  [/\bvscode\b|\bvs code\b/gi, 'VS Code'],
+  [/\bdocker\b/gi, 'Docker'],
+  [/\bkubernetes\b/gi, 'Kubernetes'],
+  [/\breact\b/gi, 'React'],
+  [/\belectron\b/gi, 'Electron'],
+  [/\bci\/cd\b/gi, 'CI/CD'],
+  [/\bapis\b/gi, 'APIs'],
+  [/\bapi\b/gi, 'API'],
+  [/\bprs\b/gi, 'PRs'],
+  [/\bpr\b/gi, 'PR'],
+  [/\bsql\b/gi, 'SQL'],
+  [/\bjson\b/gi, 'JSON'],
+  [/\bjwt\b/gi, 'JWT'],
+  [/\bsdk\b/gi, 'SDK'],
+  [/\bui\b/gi, 'UI'],
+  [/\bux\b/gi, 'UX'],
+];
+
+function normalizeTechTerms(text: string): string {
+  let out = text;
+  for (const [pattern, replacement] of TECH_CANONICAL_TERMS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
+}
+
+function cleanupPunctuationAndCasing(text: string, targetLanguage: 'english' | 'turkish' | 'auto'): string {
+  let out = text
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/([,.;:!?])\1+/g, (match) => (match.startsWith('...') ? '...' : match[0]))
+    .replace(/,\s*([.!?])/g, '$1')
+    .replace(/^[,;:\s]+/, '')
+    .replace(/[,;]+$/g, '')
+    .trim();
+
+  if (!out) return '';
+
+  const locale = targetLanguage === 'turkish' ? 'tr-TR' : 'en-US';
+  const capitalizeChar = (ch: string) => ch.toLocaleUpperCase(locale);
+
+  // Capitalize start of text and start of every sentence
+  out = out.replace(/^(\p{L})/u, (ch) => capitalizeChar(ch));
+  out = out.replace(/([.!?]\s+)(\p{L})/gu, (_, sep: string, ch: string) => `${sep}${capitalizeChar(ch)}`);
+
+  // Ensure standalone English pronoun "i" is capitalized when targeting English
+  if (targetLanguage === 'english') {
+    out = out.replace(/\bi\b/g, 'I');
+  }
+
+  // Add terminal period for full clauses (>= 2 words) lacking terminal punctuation
+  const wordCount = out.split(/\s+/).filter(Boolean).length;
+  if (wordCount >= 2 && !/[.!?:;…]$/.test(out)) {
+    out += '.';
+  }
+
+  return out;
+}
+
+export function deterministicSmartCleanup(rawText: string, options: CleanupOptions): string {
+  const trimmed = rawText.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+
+  let out = resolveSelfCorrections(trimmed);
+  out = stripFillers(out);
+  out = collapseStutters(out);
+  out = normalizeTechTerms(out);
+  out = cleanupPunctuationAndCasing(out, options.targetLanguage);
+  return out;
+}
+
+export function buildCleanupChatMessages(draftText: string, mode: DictationMode): ChatMessage[] {
+  if (mode === 'tr-to-en') {
+    return [
+      {
+        role: 'system',
+        content:
+          'You are a silent dictation editor. Convert messy speech transcripts (including any remaining Turkish words or mixed Turkish-English tech terms) into clean, natural English. Remove fillers (şey, yani, uh, um, you know, I mean), keep ONLY the corrected intent when the speaker self-corrects mid-sentence, preserve technical terms (API, PR, backend, deploy, sprint, GitHub, TypeScript), and output ONLY the final cleaned English text with no preamble or quotes.',
+      },
+      {
+        role: 'user',
+        content: 'Uh tomorrow at two, no sorry at three, let us merge the backend pull request, I mean.',
+      },
+      {
+        role: 'assistant',
+        content: 'Tomorrow at three, let us merge the backend pull request.',
+      },
+      {
+        role: 'user',
+        content: 'Yani şey yarın morning deploy yapalım, yok hayır öğleden sonra deploy edelim.',
+      },
+      {
+        role: 'assistant',
+        content: 'Let us deploy tomorrow afternoon.',
+      },
+      {
+        role: 'user',
+        content: 'Um check the API logs and, you know, tell Ali, wait no tell Ayşe.',
+      },
+      {
+        role: 'assistant',
+        content: 'Check the API logs and tell Ayşe.',
+      },
+      {
+        role: 'user',
+        content: draftText,
+      },
+    ];
+  }
+
+  return [
+    {
+      role: 'system',
+      content:
+        'You are a silent dictation editor. Keep the exact spoken language (Turkish or English), remove spoken fillers (şey, yani, ııı, uh, um, you know), resolve mid-sentence self-corrections to ONLY the corrected intent, keep technical terms accurate, fix punctuation and capitalization, and output ONLY the cleaned text with no preamble or explanation.',
+    },
+    {
+      role: 'user',
+      content: 'Şey yani yarın saat ikide, hayır pardon saat üçte backend pull request incelemesi yapalım.',
+    },
+    {
+      role: 'assistant',
+      content: 'Yarın saat üçte backend pull request incelemesi yapalım.',
+    },
+    {
+      role: 'user',
+      content: 'Uh let us meet on Tuesday, no sorry on Wednesday to review the API.',
+    },
+    {
+      role: 'assistant',
+      content: 'Let us meet on Wednesday to review the API.',
+    },
+    {
+      role: 'user',
+      content: 'Hiçbir şey değişmedi ama yine de loglara bakalım.',
+    },
+    {
+      role: 'assistant',
+      content: 'Hiçbir şey değişmedi ama yine de loglara bakalım.',
+    },
+    {
+      role: 'user',
+      content: draftText,
+    },
+  ];
+}
+
+const META_RESPONSE_PATTERNS: RegExp[] = [
+  /^sure[,!:\s]/i,
+  /^here(?:'s| is) the/i,
+  /^cleaned(?: text)?:/i,
+  /^as an ai/i,
+  /^i cannot/i,
+  /^i'm sorry/i,
+  /^note:/i,
+];
+
+export function validateCleanedOutput(candidate: string, fallback: string): string {
+  const baseFallback = fallback.trim();
+  let cleaned = candidate.trim();
+  if (!cleaned) return baseFallback;
+
+  // Strip common prefix artifacts if an LLM ignores "no preamble"
+  cleaned = cleaned.replace(/^(?:cleaned|output|result|text)\s*:\s*/i, '').trim();
+
+  // Strip wrapping quotes if the original fallback was not quoted
+  if (
+    !baseFallback.startsWith('"') &&
+    cleaned.startsWith('"') &&
+    cleaned.endsWith('"') &&
+    cleaned.length >= 2
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
+  if (!cleaned) return baseFallback;
+
+  for (const pattern of META_RESPONSE_PATTERNS) {
+    if (pattern.test(cleaned)) {
+      return baseFallback;
+    }
+  }
+
+  const maxAllowedLen = Math.max(Math.round(baseFallback.length * 2.2), baseFallback.length + 120);
+  if (cleaned.length > maxAllowedLen) {
+    return baseFallback;
+  }
+
+  if (baseFallback.length > 30 && cleaned.length < Math.floor(baseFallback.length * 0.2)) {
+    return baseFallback;
+  }
+
+  return cleaned;
+}

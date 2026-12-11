@@ -1,0 +1,124 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { clipboard } from 'electron';
+import { KEY_CODES } from '../shared/hotkeys';
+import type { AppSettings } from '../shared/types';
+import { detectDisplayServer } from './permissions';
+
+const execFileAsync = promisify(execFile);
+
+export interface UiohookAdapter {
+  active: boolean;
+  keyTap: (key: number, modifiers?: number[]) => void;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runFallbackPaste(displayServer: 'x11' | 'wayland' | 'native'): Promise<{ pasted: boolean; method: string }> {
+  if (process.platform === 'darwin') {
+    try {
+      await execFileAsync(
+        'osascript',
+        ['-e', 'tell application "System Events" to keystroke "v" using command down'],
+        { timeout: 2500 },
+      );
+      return { pasted: true, method: 'osascript' };
+    } catch {
+      return { pasted: false, method: 'clipboard-only' };
+    }
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      await execFileAsync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          "$wshell = New-Object -ComObject wscript.shell; $wshell.SendKeys('^v')",
+        ],
+        { timeout: 3000 },
+      );
+      return { pasted: true, method: 'powershell-sendkeys' };
+    } catch {
+      return { pasted: false, method: 'clipboard-only' };
+    }
+  }
+
+  // Linux: prefer Wayland tools when on Wayland, else X11 xdotool
+  if (displayServer === 'wayland') {
+    try {
+      await execFileAsync('wtype', ['-M', 'ctrl', '-k', 'v', '-m', 'ctrl'], { timeout: 2000 });
+      return { pasted: true, method: 'wtype' };
+    } catch {
+      // continue to ydotool
+    }
+    try {
+      await execFileAsync('ydotool', ['key', '29:1', '47:1', '47:0', '29:0'], { timeout: 2000 });
+      return { pasted: true, method: 'ydotool' };
+    } catch {
+      // continue to xdotool for XWayland apps
+    }
+  }
+
+  try {
+    await execFileAsync('xdotool', ['key', '--clearmodifiers', 'ctrl+v'], { timeout: 2000 });
+    return { pasted: true, method: 'xdotool' };
+  } catch {
+    return { pasted: false, method: 'clipboard-only' };
+  }
+}
+
+export async function deliverText(
+  text: string,
+  settings: AppSettings,
+  uiohookAdapter: UiohookAdapter,
+): Promise<{ pasted: boolean; method: string }> {
+  const previousClipboard = settings.restoreClipboard ? await clipboard.readText() : '';
+  await clipboard.writeText(text);
+
+  if (!settings.autoPaste) {
+    return { pasted: false, method: 'clipboard-only' };
+  }
+
+  // Allow any held modifier keys from the global shortcut to release cleanly
+  await delay(50);
+
+  const displayServer = detectDisplayServer();
+  let result: { pasted: boolean; method: string } = { pasted: false, method: 'clipboard-only' };
+
+  // On Wayland, prefer native Wayland input injectors before XTest-based uIOhook
+  if (process.platform === 'linux' && displayServer === 'wayland') {
+    result = await runFallbackPaste('wayland');
+    if (!result.pasted && uiohookAdapter.active) {
+      try {
+        uiohookAdapter.keyTap(KEY_CODES.V, [KEY_CODES.Ctrl]);
+        result = { pasted: true, method: 'uiohook-xwayland' };
+      } catch {
+        result = { pasted: false, method: 'clipboard-only' };
+      }
+    }
+  } else if (uiohookAdapter.active) {
+    try {
+      const modifier = process.platform === 'darwin' ? KEY_CODES.Meta : KEY_CODES.Ctrl;
+      uiohookAdapter.keyTap(KEY_CODES.V, [modifier]);
+      result = { pasted: true, method: 'uiohook' };
+    } catch {
+      result = await runFallbackPaste(displayServer);
+    }
+  } else {
+    result = await runFallbackPaste(displayServer);
+  }
+
+  if (settings.restoreClipboard && result.pasted) {
+    await delay(200);
+    await clipboard.writeText(previousClipboard);
+  }
+
+  return result;
+}

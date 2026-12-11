@@ -1,0 +1,60 @@
+appId: com.distorstar.fisilda
+productName: Fisilda
+npmRebuild: false
+artifactName: "Fisilda-${version}-${os}-${arch}.${ext}"
+directories:
+  buildResources: build
+  output: release
+files:
+  - "out/**"
+  - "package.json"
+  - "!node_modules/.cache/**"
+extraResources:
+  - from: "bundled-models"
+    to: "bundled-models"
+    filter:
+      - "**/*"
+asarUnpack:
+  - "**/*.node"
+  - "**/onnxruntime-node/**"
+  - "**/uiohook-napi/**"
+  - "**/sharp/**"
+  - "**/@img/**"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  files:
+    - "!**/onnxruntime-node/bin/napi-v6/darwin/**"
+    - "!**/onnxruntime-node/bin/napi-v6/linux/**"
+    - "!**/onnxruntime-node/bin/napi-v6/win32/arm64/**"
+    - "!**/uiohook-napi/prebuilds/darwin-*/**"
+    - "!**/uiohook-napi/prebuilds/linux-*/**"
+    - "!**/uiohook-napi/prebuilds/win32-arm64/**"
+    - "!**/@img/sharp-linux-*/**"
+    - "!**/@img/sharp-libvips-linux-*/**"
+    - "!**/@img/sharp-darwin-*/**"
+nsis:
+  artifactName: "Fisilda-Setup-${version}-win-${arch}.${ext}"
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  category: public.app-category.productivity
+  target:
+    - dmg
+    - zip
+  extendInfo:
+    NSMicrophoneUsageDescription: "Fisilda uses your microphone locally on your device to transcribe and translate speech 100% offline."
+linux:
+  category: Utility
+  maintainer: "Distorstar <noreply@github.com>"
+  synopsis: "100% offline Turkish-to-English voice dictation"
+  target:
+    - AppImage
+    - deb
+deb:
+  compression: gz

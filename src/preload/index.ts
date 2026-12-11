@@ -1,0 +1,73 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AppSettings,
+  AudioSubmitPayload,
+  DictationCompletedEvent,
+  DictationMode,
+  DictationSource,
+  DownloadProgressEvent,
+  FisildaApi,
+  HistoryEntry,
+  HudPayload,
+  ModelId,
+} from '../shared/types';
+
+function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
+  const handler = (_event: Electron.IpcRendererEvent, payload: T) => {
+    listener(payload);
+  };
+  ipcRenderer.on(channel, handler);
+  return () => {
+    ipcRenderer.removeListener(channel, handler);
+  };
+}
+
+const api: FisildaApi = {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
+  getModels: () => ipcRenderer.invoke('models:list'),
+  downloadModel: (modelId: ModelId) => ipcRenderer.invoke('models:download', modelId),
+  deleteModel: (modelId: ModelId) => ipcRenderer.invoke('models:delete', modelId),
+  getHistory: () => ipcRenderer.invoke('history:get'),
+  deleteHistoryItem: (id: string) => ipcRenderer.invoke('history:delete', id),
+  clearHistory: () => ipcRenderer.invoke('history:clear'),
+  getCapabilities: () => ipcRenderer.invoke('system:capabilities'),
+  requestPermissions: (kind: 'microphone' | 'accessibility') =>
+    ipcRenderer.invoke('system:request-permission', kind),
+  setHotkeyCaptureMode: (capturing: boolean) =>
+    ipcRenderer.invoke('hotkeys:capture-mode', capturing),
+  copyToClipboard: (text: string) => ipcRenderer.invoke('clipboard:write', text),
+  startStudioDictation: () => ipcRenderer.invoke('dictation:start-studio'),
+  stopStudioDictation: () => ipcRenderer.invoke('dictation:stop-studio'),
+  cancelDictation: () => ipcRenderer.invoke('dictation:cancel'),
+  testSmartCleanup: (text: string, mode: DictationMode, useLlm: boolean) =>
+    ipcRenderer.invoke('cleanup:test', { text, mode, useLlm }),
+
+  submitAudio: (payload: AudioSubmitPayload) => ipcRenderer.invoke('dictation:submit-audio', payload),
+  reportHudError: (message: string, source: DictationSource) =>
+    ipcRenderer.invoke('hud:report-error', { message, source }),
+
+  onHudState: (listener: (payload: HudPayload) => void) => subscribe('hud:state', listener),
+  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string }) => void) =>
+    subscribe('hud:start-recording', listener),
+  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) =>
+    subscribe('hud:stop-recording', listener),
+  onHudCancelRecording: (listener: () => void) => {
+    const handler = () => listener();
+    ipcRenderer.on('hud:cancel-recording', handler);
+    return () => {
+      ipcRenderer.removeListener('hud:cancel-recording', handler);
+    };
+  },
+
+  onSettingsChanged: (listener: (settings: AppSettings) => void) =>
+    subscribe('settings:changed', listener),
+  onModelProgress: (listener: (event: DownloadProgressEvent) => void) =>
+    subscribe('models:progress', listener),
+  onDictationResult: (listener: (result: DictationCompletedEvent) => void) =>
+    subscribe('dictation:result', listener),
+  onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) =>
+    subscribe('history:changed', listener),
+};
+
+contextBridge.exposeInMainWorld('fisilda', api);

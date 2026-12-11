@@ -1,0 +1,72 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish assets to'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            pkg_cmd: npm run package:win
+          - os: macos-latest
+            pkg_cmd: npm run package:mac
+          - os: ubuntu-latest
+            pkg_cmd: npm run package:linux
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Ensure Electron binary is present
+        run: node node_modules/electron/install.js
+
+      - name: Prepare bundled Whisper Medium model & icons
+        run: npm run prepare-bundle
+
+      - name: Run typecheck & unit tests
+        run: npm run typecheck && npm test
+
+      - name: Package installer
+        run: ${{ matrix.pkg_cmd }}
+
+      - name: Upload assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          ASSETS=(release/Fisilda-*.exe release/Fisilda-*.zip release/Fisilda-*.dmg release/Fisilda-*.AppImage release/Fisilda-*.deb)
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "No release artifacts found"
+            exit 1
+          fi
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "Fısılda $RELEASE_TAG — Offline Turkish-to-English Dictation" --generate-notes || true
+          fi
+          gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber

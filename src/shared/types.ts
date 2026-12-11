@@ -1,0 +1,188 @@
+export type DictationMode = 'tr-to-en' | 'same-language';
+
+export type SpokenLanguage = 'turkish' | 'english' | 'auto';
+
+export type TriggerMode = 'hybrid' | 'hold' | 'toggle';
+
+export type CleanupTier = 'rules-and-llm' | 'rules-only' | 'off';
+
+export type WhisperModelId =
+  | 'onnx-community/whisper-base'
+  | 'onnx-community/whisper-small'
+  | 'onnx-community/whisper-medium-ONNX';
+
+export type CleanupLlmModelId =
+  | 'onnx-community/Qwen2.5-0.5B-Instruct'
+  | 'onnx-community/Qwen2.5-1.5B-Instruct';
+
+export type ModelId = WhisperModelId | CleanupLlmModelId;
+
+export type ModelKind = 'whisper' | 'llm';
+
+export interface AppSettings {
+  mode: DictationMode;
+  sameLanguageSource: SpokenLanguage;
+  cleanupTier: CleanupTier;
+  whisperModel: WhisperModelId;
+  cleanupLlmModel: CleanupLlmModelId;
+  hotkey: string;
+  modeSwitchHotkey: string;
+  triggerMode: TriggerMode;
+  microphoneDeviceId: string;
+  autoPaste: boolean;
+  restoreClipboard: boolean;
+  saveHistory: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  mode: 'tr-to-en',
+  sameLanguageSource: 'turkish',
+  cleanupTier: 'rules-only',
+  whisperModel: 'onnx-community/whisper-medium-ONNX',
+  cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+  hotkey: 'CommandOrControl+Shift+Space',
+  modeSwitchHotkey: 'CommandOrControl+Shift+M',
+  triggerMode: 'hybrid',
+  microphoneDeviceId: 'default',
+  autoPaste: true,
+  restoreClipboard: false,
+  saveHistory: true,
+};
+
+export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 'error';
+
+export type DictationSource = 'hotkey' | 'studio-test';
+
+export interface HudPayload {
+  phase: HudPhase;
+  mode: DictationMode;
+  sameLanguageSource: SpokenLanguage;
+  locked: boolean;
+  source: DictationSource;
+  message?: string;
+  wordCount?: number;
+  usedLlm?: boolean;
+  durationMs?: number;
+}
+
+export type DtypeConfig = string | Record<string, string>;
+
+export interface ModelSpec {
+  id: ModelId;
+  kind: ModelKind;
+  name: string;
+  subtitle: string;
+  approxSizeMb: number;
+  recommended: boolean;
+  dtype: DtypeConfig;
+  description: string;
+}
+
+export interface ModelStatus extends ModelSpec {
+  downloaded: boolean;
+  bundled: boolean;
+  active: boolean;
+  sizeBytesOnDisk: number;
+  downloadedAt?: string;
+}
+
+export interface DownloadProgressEvent {
+  modelId: ModelId;
+  status: 'initiate' | 'download' | 'progress' | 'done' | 'ready' | 'error';
+  file?: string;
+  progress?: number;
+  loaded?: number;
+  total?: number;
+  message?: string;
+}
+
+export interface HistoryEntry {
+  id: string;
+  createdAt: string;
+  mode: DictationMode;
+  spokenLanguage: SpokenLanguage;
+  rawWhisperText: string;
+  stage1Text: string;
+  finalText: string;
+  usedLlm: boolean;
+  whisperModel: WhisperModelId;
+  cleanupLlmModel?: CleanupLlmModelId;
+  durationMs: number;
+  audioDurationMs: number;
+  pasted: boolean;
+  pasteMethod: string;
+  source: DictationSource;
+}
+
+export interface SystemCapabilities {
+  platform: NodeJS.Platform;
+  displayServer: 'x11' | 'wayland' | 'native';
+  uiohookActive: boolean;
+  uiohookError?: string;
+  pasteToolAvailable: boolean;
+  pasteToolName: string;
+  micAccessStatus: string;
+  accessibilityTrusted: boolean;
+  modelsCacheDir: string;
+  bundledModelsDir: string;
+}
+
+export interface AudioSubmitPayload {
+  samples: Float32Array;
+  audioDurationMs: number;
+  source: DictationSource;
+}
+
+export interface DictationCompletedEvent {
+  entry?: HistoryEntry;
+  finalText: string;
+  rawWhisperText: string;
+  stage1Text: string;
+  usedLlm: boolean;
+  durationMs: number;
+  pasted: boolean;
+  pasteMethod: string;
+  source: DictationSource;
+  emptyReason?: string;
+}
+
+export interface CleanupPreviewResult {
+  rawInput: string;
+  stage1Text: string;
+  finalText: string;
+  usedLlm: boolean;
+  durationMs: number;
+}
+
+export interface FisildaApi {
+  getSettings: () => Promise<AppSettings>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  getModels: () => Promise<ModelStatus[]>;
+  downloadModel: (modelId: ModelId) => Promise<ModelStatus[]>;
+  deleteModel: (modelId: ModelId) => Promise<ModelStatus[]>;
+  getHistory: () => Promise<HistoryEntry[]>;
+  deleteHistoryItem: (id: string) => Promise<HistoryEntry[]>;
+  clearHistory: () => Promise<HistoryEntry[]>;
+  getCapabilities: () => Promise<SystemCapabilities>;
+  requestPermissions: (kind: 'microphone' | 'accessibility') => Promise<SystemCapabilities>;
+  setHotkeyCaptureMode: (capturing: boolean) => Promise<void>;
+  copyToClipboard: (text: string) => Promise<void>;
+  startStudioDictation: () => Promise<void>;
+  stopStudioDictation: () => Promise<void>;
+  cancelDictation: () => Promise<void>;
+  testSmartCleanup: (text: string, mode: DictationMode, useLlm: boolean) => Promise<CleanupPreviewResult>;
+
+  // HUD IPC endpoints
+  submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
+  reportHudError: (message: string, source: DictationSource) => Promise<void>;
+  onHudState: (listener: (payload: HudPayload) => void) => () => void;
+  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string }) => void) => () => void;
+  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) => () => void;
+  onHudCancelRecording: (listener: () => void) => () => void;
+
+  // Studio live listeners
+  onSettingsChanged: (listener: (settings: AppSettings) => void) => () => void;
+  onModelProgress: (listener: (event: DownloadProgressEvent) => void) => () => void;
+  onDictationResult: (listener: (result: DictationCompletedEvent) => void) => () => void;
+  onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) => () => void;
+}
