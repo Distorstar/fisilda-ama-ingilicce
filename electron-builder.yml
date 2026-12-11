@@ -47,14 +47,30 @@ mac:
   target:
     - dmg
     - zip
+  files:
+    - "!**/onnxruntime-node/bin/napi-v6/win32/**"
+    - "!**/onnxruntime-node/bin/napi-v6/linux/**"
+    - "!**/uiohook-napi/prebuilds/win32-*/**"
+    - "!**/uiohook-napi/prebuilds/linux-*/**"
+    - "!**/@img/sharp-linux-*/**"
+    - "!**/@img/sharp-libvips-linux-*/**"
+    - "!**/@img/sharp-win32-*/**"
   extendInfo:
     NSMicrophoneUsageDescription: "Fisilda uses your microphone locally on your device to transcribe and translate speech 100% offline."
 linux:
   category: Utility
-  maintainer: "Distorstar <noreply@github.com>"
+  maintainer: "Ege Berk <egebozudogru@outlook.com>"
   synopsis: "100% offline Turkish-to-English voice dictation"
   target:
     - AppImage
     - deb
+  files:
+    - "!**/onnxruntime-node/bin/napi-v6/win32/**"
+    - "!**/onnxruntime-node/bin/napi-v6/darwin/**"
+    - "!**/uiohook-napi/prebuilds/win32-*/**"
+    - "!**/uiohook-napi/prebuilds/darwin-*/**"
+    - "!**/@img/sharp-darwin-*/**"
+    - "!**/@img/sharp-libvips-darwin-*/**"
+    - "!**/@img/sharp-win32-*/**"
 deb:
   compression: gz

@@ -52,6 +52,8 @@ jobs:
         run: npm run typecheck && npm test
 
       - name: Package installer
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
         run: ${{ matrix.pkg_cmd }}
 
       - name: Upload assets to GitHub Release
