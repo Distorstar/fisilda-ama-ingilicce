@@ -49,12 +49,44 @@ export class AudioRecorder {
   private startedAt = 0;
   private actualSampleRate = TARGET_SAMPLE_RATE;
 
+  // Lifecycle guards so rapid stop/cancel while getUserMedia/AudioWorklet is initializing
+  // can never leak an open microphone stream or orphaned AudioContext.
+  private sessionSeq = 0;
+  private activeSession = 0;
+  private startPromise: Promise<void> | null = null;
+
   public async start(
     deviceId: string,
     onLevels: (bars: number[]) => void,
   ): Promise<void> {
+    const mySession = ++this.sessionSeq;
+    this.activeSession = mySession;
+
+    const task = this.startInternal(mySession, deviceId, onLevels);
+    this.startPromise = task;
+    try {
+      await task;
+    } finally {
+      if (this.startPromise === task) {
+        this.startPromise = null;
+      }
+    }
+  }
+
+  private isSessionStale(session: number): boolean {
+    return this.activeSession !== session;
+  }
+
+  private async startInternal(
+    session: number,
+    deviceId: string,
+    onLevels: (bars: number[]) => void,
+  ): Promise<void> {
     await this.cleanupNodes();
+    if (this.isSessionStale(session)) return;
+
     this.chunks = [];
+    this.startedAt = 0;
 
     const audioConstraints: MediaTrackConstraints = {
       channelCount: 1,
@@ -67,44 +99,64 @@ export class AudioRecorder {
       audioConstraints.deviceId = { exact: deviceId };
     }
 
+    let acquiredStream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
     } catch {
+      if (this.isSessionStale(session)) return;
       // Fallback to default device if exact device constraint failed
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
 
-    this.audioCtx = new AudioContext({ sampleRate: TARGET_SAMPLE_RATE });
-    if (this.audioCtx.state === 'suspended') {
-      await this.audioCtx.resume();
+    if (this.isSessionStale(session)) {
+      for (const track of acquiredStream.getTracks()) {
+        track.stop();
+      }
+      return;
     }
-    this.actualSampleRate = this.audioCtx.sampleRate;
 
-    this.sourceNode = this.audioCtx.createMediaStreamSource(this.stream);
-    this.analyser = this.audioCtx.createAnalyser();
+    this.stream = acquiredStream;
+    const ctx = new AudioContext({ sampleRate: TARGET_SAMPLE_RATE });
+    this.audioCtx = ctx;
+
+    if (ctx.state === 'suspended') {
+      await ctx.resume();
+    }
+    if (this.isSessionStale(session)) {
+      await this.cleanupNodes();
+      return;
+    }
+
+    this.actualSampleRate = ctx.sampleRate;
+    this.sourceNode = ctx.createMediaStreamSource(acquiredStream);
+    this.analyser = ctx.createAnalyser();
     this.analyser.fftSize = 64;
     this.analyser.smoothingTimeConstant = 0.72;
 
-    this.muteGain = this.audioCtx.createGain();
+    this.muteGain = ctx.createGain();
     this.muteGain.gain.value = 0;
 
     this.sourceNode.connect(this.analyser);
 
     let usedWorklet = false;
-    if (this.audioCtx.audioWorklet) {
+    if (ctx.audioWorklet) {
       const blob = new Blob([WORKLET_PROCESSOR_CODE], { type: 'application/javascript' });
       const workletUrl = URL.createObjectURL(blob);
       try {
-        await this.audioCtx.audioWorklet.addModule(workletUrl);
-        this.workletNode = new AudioWorkletNode(this.audioCtx, 'fisilda-pcm-processor');
+        await ctx.audioWorklet.addModule(workletUrl);
+        if (this.isSessionStale(session)) {
+          await this.cleanupNodes();
+          return;
+        }
+        this.workletNode = new AudioWorkletNode(ctx, 'fisilda-pcm-processor');
         this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
-          if (event.data instanceof Float32Array) {
+          if (!this.isSessionStale(session) && event.data instanceof Float32Array) {
             this.chunks.push(event.data);
           }
         };
         this.sourceNode.connect(this.workletNode);
         this.workletNode.connect(this.muteGain);
-        this.muteGain.connect(this.audioCtx.destination);
+        this.muteGain.connect(ctx.destination);
         usedWorklet = true;
       } catch {
         usedWorklet = false;
@@ -113,9 +165,15 @@ export class AudioRecorder {
       }
     }
 
+    if (this.isSessionStale(session)) {
+      await this.cleanupNodes();
+      return;
+    }
+
     if (!usedWorklet) {
-      this.scriptNode = this.audioCtx.createScriptProcessor(4096, 1, 1);
+      this.scriptNode = ctx.createScriptProcessor(4096, 1, 1);
       this.scriptNode.onaudioprocess = (event) => {
+        if (this.isSessionStale(session)) return;
         const input = event.inputBuffer.getChannelData(0);
         const copy = new Float32Array(input.length);
         copy.set(input);
@@ -123,7 +181,7 @@ export class AudioRecorder {
       };
       this.sourceNode.connect(this.scriptNode);
       this.scriptNode.connect(this.muteGain);
-      this.muteGain.connect(this.audioCtx.destination);
+      this.muteGain.connect(ctx.destination);
     }
 
     this.startedAt = performance.now();
@@ -132,11 +190,10 @@ export class AudioRecorder {
     const smoothed = new Array<number>(BAR_COUNT).fill(0.1);
 
     const tick = () => {
-      if (!this.analyser) return;
+      if (!this.analyser || this.isSessionStale(session)) return;
       this.analyser.getByteFrequencyData(freqData);
       const step = Math.max(1, Math.floor(freqData.length / BAR_COUNT));
       for (let i = 0; i < BAR_COUNT; i++) {
-        // Mirror around center so waveform reads smoothly like a studio pill
         const mirroredIndex = i < BAR_COUNT / 2 ? BAR_COUNT / 2 - 1 - i : i - BAR_COUNT / 2;
         const bin = Math.min(freqData.length - 1, mirroredIndex * step);
         const normalized = Math.min(1, Math.max(0.1, freqData[bin] / 195));
@@ -150,10 +207,22 @@ export class AudioRecorder {
   }
 
   public async stop(): Promise<RecordedAudio> {
+    // If start() was still completing, invalidate it and wait for any in-flight getUserMedia to unwind cleanly
+    const pendingStart = this.startPromise;
+    this.activeSession = 0;
+    if (pendingStart) {
+      try {
+        await pendingStart;
+      } catch {
+        // ignore aborted start error
+      }
+    }
+
     const durationMs = this.startedAt > 0 ? Math.round(performance.now() - this.startedAt) : 0;
     const sampleRate = this.actualSampleRate;
     const chunks = this.chunks;
     this.chunks = [];
+    this.startedAt = 0;
     await this.cleanupNodes();
 
     const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
@@ -169,7 +238,17 @@ export class AudioRecorder {
   }
 
   public async cancel(): Promise<void> {
+    const pendingStart = this.startPromise;
+    this.activeSession = 0;
+    if (pendingStart) {
+      try {
+        await pendingStart;
+      } catch {
+        // ignore
+      }
+    }
     this.chunks = [];
+    this.startedAt = 0;
     await this.cleanupNodes();
   }
 
@@ -214,12 +293,13 @@ export class AudioRecorder {
     }
 
     if (this.audioCtx) {
+      const ctx = this.audioCtx;
+      this.audioCtx = null;
       try {
-        await this.audioCtx.close();
+        await ctx.close();
       } catch {
         // ignore close failure
       }
-      this.audioCtx = null;
     }
   }
 }

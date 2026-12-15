@@ -61,15 +61,19 @@ const SELF_CORRECTION_MARKERS = [
   'hayir\\s+pardon',
   'hayır,\\s*aslında',
   'hayır\\s+aslında',
+  'hayir,\\s*aslinda',
+  'hayir\\s+aslinda',
   'yok,\\s*hayır',
   'yok\\s+hayır',
+  'yok,\\s*hayir',
+  'yok\\s+hayir',
   'yok,\\s*pardon',
   'yok\\s+pardon',
   'pardon,?\\s*yani',
 ];
 
 const SELF_CORRECTION_REGEX = new RegExp(
-  `[,;:\\-]?\\s+\\b(${SELF_CORRECTION_MARKERS.join('|')})\\b[,;:\\-]?\\s+`,
+  `[.,;:\\-]?\\s+\\b(${SELF_CORRECTION_MARKERS.join('|')})\\b[,;:\\-]?\\s+`,
   'iu',
 );
 
@@ -166,8 +170,8 @@ function resolveSelfCorrections(text: string): string {
 function stripFillers(text: string): string {
   let out = text;
 
-  // Strip English & international hesitation fillers
-  out = out.replace(/(?:^|[\s,]+)\b(?:uh+|um+|erm+|er+|uhh+|umm+|hmm+|emm+)\b(?=[,\s.!?]|$)/giu, ' ');
+  // Strip English & international hesitation fillers (requires err+ with 2+ r's so Turkish "er" is preserved)
+  out = out.replace(/(?:^|[\s,]+)\b(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+)\b(?=[,\s.!?]|$)/giu, ' ');
 
   // Strip elongated Turkish hesitation sounds (requires 2+ ı or 3+ e/ö/m so valid words like "o", "e" are safe)
   out = out.replace(/(?:^|[\s,]+)\b(?:ı{2,}|e{3,}|ö{3,}|m{3,})\b(?=[,\s.!?]|$)/giu, ' ');
@@ -248,7 +252,9 @@ const TECH_CANONICAL_TERMS: Array<[RegExp, string]> = [
   [/\bvscode\b|\bvs code\b/gi, 'VS Code'],
   [/\bdocker\b/gi, 'Docker'],
   [/\bkubernetes\b/gi, 'Kubernetes'],
-  [/\breact\b/gi, 'React'],
+  [/\breact\.?js\b/gi, 'React'],
+  [/\b(in|using|with)\s+react\b/gi, '$1 React'],
+  [/\breact\s+(app|apps|component|components|hook|hooks|native|router|state|project)\b/gi, 'React $1'],
   [/\belectron\b/gi, 'Electron'],
   [/\bci\/cd\b/gi, 'CI/CD'],
   [/\bapis\b/gi, 'APIs'],
@@ -271,6 +277,8 @@ function normalizeTechTerms(text: string): string {
   return out;
 }
 
+const TURKISH_CHAR_REGEX = /[ğüşıöçİĞÜŞÖÇ]/u;
+
 function cleanupPunctuationAndCasing(text: string, targetLanguage: 'english' | 'turkish' | 'auto'): string {
   let out = text
     .replace(/\s+/g, ' ')
@@ -283,7 +291,9 @@ function cleanupPunctuationAndCasing(text: string, targetLanguage: 'english' | '
 
   if (!out) return '';
 
-  const locale = targetLanguage === 'turkish' ? 'tr-TR' : 'en-US';
+  const isTurkish =
+    targetLanguage === 'turkish' || (targetLanguage === 'auto' && TURKISH_CHAR_REGEX.test(out));
+  const locale = isTurkish ? 'tr-TR' : 'en-US';
   const capitalizeChar = (ch: string) => ch.toLocaleUpperCase(locale);
 
   // Capitalize start of text and start of every sentence
@@ -402,10 +412,13 @@ const META_RESPONSE_PATTERNS: RegExp[] = [
   /^note:/i,
 ];
 
-export function validateCleanedOutput(candidate: string, fallback: string): string {
+export function validateCleanedOutputWithMeta(
+  candidate: string,
+  fallback: string,
+): { text: string; accepted: boolean } {
   const baseFallback = fallback.trim();
   let cleaned = candidate.trim();
-  if (!cleaned) return baseFallback;
+  if (!cleaned) return { text: baseFallback, accepted: false };
 
   // Strip common prefix artifacts if an LLM ignores "no preamble"
   cleaned = cleaned.replace(/^(?:cleaned|output|result|text)\s*:\s*/i, '').trim();
@@ -420,22 +433,26 @@ export function validateCleanedOutput(candidate: string, fallback: string): stri
     cleaned = cleaned.slice(1, -1).trim();
   }
 
-  if (!cleaned) return baseFallback;
+  if (!cleaned) return { text: baseFallback, accepted: false };
 
   for (const pattern of META_RESPONSE_PATTERNS) {
     if (pattern.test(cleaned)) {
-      return baseFallback;
+      return { text: baseFallback, accepted: false };
     }
   }
 
   const maxAllowedLen = Math.max(Math.round(baseFallback.length * 2.2), baseFallback.length + 120);
   if (cleaned.length > maxAllowedLen) {
-    return baseFallback;
+    return { text: baseFallback, accepted: false };
   }
 
   if (baseFallback.length > 30 && cleaned.length < Math.floor(baseFallback.length * 0.2)) {
-    return baseFallback;
+    return { text: baseFallback, accepted: false };
   }
 
-  return cleaned;
+  return { text: cleaned, accepted: true };
+}
+
+export function validateCleanedOutput(candidate: string, fallback: string): string {
+  return validateCleanedOutputWithMeta(candidate, fallback).text;
 }

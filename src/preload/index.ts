@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
+  AppTabId,
   AudioSubmitPayload,
   DictationCompletedEvent,
   DictationMode,
@@ -10,6 +11,7 @@ import type {
   HistoryEntry,
   HudPayload,
   ModelId,
+  SpokenLanguage,
 } from '../shared/types';
 
 function subscribe<T>(channel: string, listener: (payload: T) => void): () => void {
@@ -25,6 +27,7 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const api: FisildaApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
+  resetSettings: () => ipcRenderer.invoke('settings:reset'),
   getModels: () => ipcRenderer.invoke('models:list'),
   downloadModel: (modelId: ModelId) => ipcRenderer.invoke('models:download', modelId),
   deleteModel: (modelId: ModelId) => ipcRenderer.invoke('models:delete', modelId),
@@ -39,9 +42,14 @@ const api: FisildaApi = {
   copyToClipboard: (text: string) => ipcRenderer.invoke('clipboard:write', text),
   startStudioDictation: () => ipcRenderer.invoke('dictation:start-studio'),
   stopStudioDictation: () => ipcRenderer.invoke('dictation:stop-studio'),
+  stopDictation: () => ipcRenderer.invoke('dictation:stop'),
   cancelDictation: () => ipcRenderer.invoke('dictation:cancel'),
-  testSmartCleanup: (text: string, mode: DictationMode, useLlm: boolean) =>
-    ipcRenderer.invoke('cleanup:test', { text, mode, useLlm }),
+  testSmartCleanup: (
+    text: string,
+    mode: DictationMode,
+    useLlm: boolean,
+    spokenLanguage?: SpokenLanguage,
+  ) => ipcRenderer.invoke('cleanup:test', { text, mode, useLlm, spokenLanguage }),
 
   submitAudio: (payload: AudioSubmitPayload) => ipcRenderer.invoke('dictation:submit-audio', payload),
   reportHudError: (message: string, source: DictationSource) =>
@@ -68,6 +76,7 @@ const api: FisildaApi = {
     subscribe('dictation:result', listener),
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) =>
     subscribe('history:changed', listener),
+  onNavigateTab: (listener: (tab: AppTabId) => void) => subscribe('app:navigate-tab', listener),
 };
 
 contextBridge.exposeInMainWorld('fisilda', api);

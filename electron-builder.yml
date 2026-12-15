@@ -56,11 +56,11 @@ mac:
     - "!**/@img/sharp-libvips-linux-*/**"
     - "!**/@img/sharp-win32-*/**"
   extendInfo:
-    NSMicrophoneUsageDescription: "Fisilda uses your microphone locally on your device to transcribe and translate speech 100% offline."
+    NSMicrophoneUsageDescription: "Fısılda, konuşmanızı %100 çevrimdışı olarak cihazınızda metne dönüştürmek ve İngilizceye çevirmek için mikrofonunuzu kullanır."
 linux:
   category: Utility
   maintainer: "Ege Berk <egebozudogru@outlook.com>"
-  synopsis: "100% offline Turkish-to-English voice dictation"
+  synopsis: "%100 çevrimdışı Türkçe-İngilizce sesli dikte uygulaması"
   target:
     - AppImage
     - deb

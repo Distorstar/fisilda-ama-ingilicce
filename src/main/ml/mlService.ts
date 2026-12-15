@@ -232,7 +232,7 @@ export class MlService extends EventEmitter {
   public async deleteModel(modelId: ModelId): Promise<void> {
     const loc = await this.resolveModelLocation(modelId);
     if (loc.bundled) {
-      throw new Error('Pre-bundled models are part of the application package and cannot be deleted.');
+      throw new Error('Gömülü modeller uygulama paketinin bir parçasıdır ve silinemez.');
     }
     await this.callWorker({ type: 'unload-model', modelId });
     await fs.rm(this.getModelDir(this.cacheDir, modelId), { recursive: true, force: true });
@@ -245,7 +245,7 @@ export class MlService extends EventEmitter {
     const whisperLoc = await this.resolveModelLocation(settings.whisperModel);
     if (!whisperLoc.downloaded || !whisperLoc.cacheRootDir) {
       throw new Error(
-        `Active Whisper model (${settings.whisperModel}) is not downloaded yet. Open Local Models to download it once for 100% offline use.`,
+        `Aktif Whisper modeli (${settings.whisperModel}) henüz indirilmemiş. %100 çevrimdışı kullanım için Yerel Modeller sekmesinden bir kez indirin.`,
       );
     }
 
@@ -299,12 +299,14 @@ export class MlService extends EventEmitter {
     mode: DictationMode,
     useLlm: boolean,
     cleanupLlmModel: CleanupLlmModelId,
+    spokenLanguage?: AppSettings['sameLanguageSource'],
   ): Promise<CleanupPreviewResult> {
     const llmLoc = await this.resolveModelLocation(cleanupLlmModel);
     return this.callWorker<CleanupPreviewResult>({
       type: 'test-cleanup',
       text,
       mode,
+      spokenLanguage,
       useLlm,
       cleanupLlmModel,
       llmCacheDir: llmLoc.cacheRootDir,

@@ -2,7 +2,11 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { app, globalShortcut } from 'electron';
 import {
+  formatAcceleratorForDisplay,
+  getModifierForKeycode,
   HotkeyStateMachine,
+  isElectronGlobalShortcutCompatible,
+  isModifierOnlyAccelerator,
   KEY_CODES,
   parseAccelerator,
   type HotkeyAction,
@@ -11,6 +15,8 @@ import type { AppSettings } from '../shared/types';
 import type { UiohookAdapter } from './pasteInjector';
 
 const require = createRequire(import.meta.url);
+
+const MODIFIER_CHORD_SETTLE_MS = 110;
 
 interface UiohookKeyEvent {
   keycode: number;
@@ -28,13 +34,31 @@ interface UiohookInstance {
   keyTap(key: number, modifiers?: number[]): void;
 }
 
+export interface HotkeyDiagnostics {
+  uiohookActive: boolean;
+  uiohookError?: string;
+  hotkeyBackend: 'uiohook' | 'globalShortcut' | 'unavailable';
+  hotkeyWarning?: string;
+  modeSwitchHotkeyRegistered: boolean;
+}
+
 export class HotkeyManager extends EventEmitter {
   private uiohook: UiohookInstance | null = null;
   private uiohookActive = false;
   private uiohookError: string | undefined;
   private capturing = false;
+  private busy = false;
   private readonly stateMachine: HotkeyStateMachine;
   private currentSettings: AppSettings;
+
+  private hotkeyBackend: 'uiohook' | 'globalShortcut' | 'unavailable' = 'unavailable';
+  private hotkeyWarning: string | undefined;
+  private modeSwitchHotkeyRegistered = false;
+  private useGlobalDictationShortcut = false;
+
+  private pendingModifierStartTimer: ReturnType<typeof setTimeout> | null = null;
+  private altPhysicallyDown = false;
+  private shiftPhysicallyDown = false;
 
   constructor(initialSettings: AppSettings) {
     super();
@@ -50,6 +74,7 @@ export class HotkeyManager extends EventEmitter {
     if (disabled) {
       this.uiohookActive = false;
       this.uiohookError = 'Disabled in headless smoke-test mode';
+      this.hotkeyBackend = 'unavailable';
       return;
     }
 
@@ -84,9 +109,20 @@ export class HotkeyManager extends EventEmitter {
     return this.uiohookError;
   }
 
+  public getDiagnostics(): HotkeyDiagnostics {
+    return {
+      uiohookActive: this.uiohookActive,
+      uiohookError: this.uiohookError,
+      hotkeyBackend: this.hotkeyBackend,
+      hotkeyWarning: this.hotkeyWarning,
+      modeSwitchHotkeyRegistered: this.modeSwitchHotkeyRegistered,
+    };
+  }
+
   public getUiohookAdapter(): UiohookAdapter {
     return {
       active: this.uiohookActive && Boolean(this.uiohook),
+      hasConflictingModifiersHeld: () => this.altPhysicallyDown || this.shiftPhysicallyDown,
       keyTap: (key, modifiers) => {
         if (!this.uiohook) {
           throw new Error('uIOhook not active');
@@ -96,8 +132,18 @@ export class HotkeyManager extends EventEmitter {
     };
   }
 
+  private clearPendingModifierStart(): boolean {
+    if (this.pendingModifierStartTimer !== null) {
+      clearTimeout(this.pendingModifierStartTimer);
+      this.pendingModifierStartTimer = null;
+      return true;
+    }
+    return false;
+  }
+
   public setCaptureMode(capturing: boolean): void {
     this.capturing = capturing;
+    this.clearPendingModifierStart();
     this.stateMachine.forceIdle();
     if (capturing) {
       this.unregisterAllGlobalShortcuts();
@@ -106,19 +152,39 @@ export class HotkeyManager extends EventEmitter {
     }
   }
 
+  public setBusy(busy: boolean): void {
+    this.busy = busy;
+    if (busy) {
+      this.clearPendingModifierStart();
+      this.stateMachine.forceIdle();
+    }
+  }
+
+  public setExternalLocked(locked: boolean): void {
+    this.clearPendingModifierStart();
+    this.stateMachine.setExternalLocked(locked);
+  }
+
   public forceIdle(): void {
+    this.clearPendingModifierStart();
     this.stateMachine.forceIdle();
   }
 
   public applySettings(settings: AppSettings): void {
     this.currentSettings = settings;
+    const prevState = this.stateMachine.getState();
+    this.clearPendingModifierStart();
     this.stateMachine.configure(settings.hotkey, settings.triggerMode, process.platform);
+    if (prevState === 'locked') {
+      this.stateMachine.setExternalLocked(true);
+    }
     if (!this.capturing && app.isReady()) {
       this.registerGlobalShortcuts();
     }
   }
 
   public dispose(): void {
+    this.clearPendingModifierStart();
     this.unregisterAllGlobalShortcuts();
     if (this.uiohook && this.uiohookActive) {
       try {
@@ -139,61 +205,185 @@ export class HotkeyManager extends EventEmitter {
     }
   }
 
+  private handleModeSwitchTrigger(): void {
+    if (this.capturing) return;
+
+    // If a modifier-only chord (like Ctrl+Alt) was pending or holding when user pressed M for Ctrl+Alt+M,
+    // abort the pending/holding dictation start cleanly so only mode-switch runs.
+    const hadPending = this.clearPendingModifierStart();
+    const state = this.stateMachine.getState();
+    this.stateMachine.suppressCurrentChord();
+    if (!hadPending && state === 'holding') {
+      this.emit('action', { type: 'cancel' } satisfies HotkeyAction);
+    }
+
+    this.emit('toggle-mode');
+  }
+
   private registerGlobalShortcuts(): void {
     if (!app.isReady()) return;
     this.unregisterAllGlobalShortcuts();
 
-    // Always register mode quick-switch hotkey via Electron globalShortcut when valid
-    if (this.currentSettings.modeSwitchHotkey) {
+    this.modeSwitchHotkeyRegistered = false;
+    this.hotkeyWarning = undefined;
+    this.useGlobalDictationShortcut = false;
+
+    // 1. Register Mode Quick-Switch Hotkey
+    if (
+      this.currentSettings.modeSwitchHotkey &&
+      isElectronGlobalShortcutCompatible(this.currentSettings.modeSwitchHotkey, process.platform)
+    ) {
       try {
-        globalShortcut.register(this.currentSettings.modeSwitchHotkey, () => {
-          if (!this.capturing) {
-            this.emit('toggle-mode');
-          }
-        });
+        this.modeSwitchHotkeyRegistered = globalShortcut.register(
+          this.currentSettings.modeSwitchHotkey,
+          () => this.handleModeSwitchTrigger(),
+        );
       } catch {
-        // ignore invalid accelerator
+        this.modeSwitchHotkeyRegistered = false;
       }
     }
 
-    // Use Electron globalShortcut for dictation when triggerMode is 'toggle' OR when uIOhook is unavailable
-    const useGlobalDictationShortcut =
-      this.currentSettings.triggerMode === 'toggle' || !this.uiohookActive;
+    // 2. Determine Dictation Hotkey backend
+    const hotkey = this.currentSettings.hotkey;
+    const parsed = parseAccelerator(hotkey, process.platform);
+    if (!parsed) {
+      this.hotkeyBackend = 'unavailable';
+      this.hotkeyWarning = 'Geçersiz dikte kısayolu biçimi.';
+      return;
+    }
 
-    if (useGlobalDictationShortcut && this.currentSettings.hotkey) {
+    const modifierOnly = isModifierOnlyAccelerator(hotkey, process.platform);
+
+    if (modifierOnly) {
+      if (this.uiohookActive) {
+        this.hotkeyBackend = 'uiohook';
+        this.useGlobalDictationShortcut = false;
+      } else {
+        this.hotkeyBackend = 'unavailable';
+        const display = formatAcceleratorForDisplay(hotkey, process.platform);
+        this.hotkeyWarning = `${display} yalnızca değiştirici tuşlardan oluşuyor ve düşük seviyeli uIOhook kancası gerektiriyor. Wayland üzerinde Ctrl + Alt + Space gibi bir tuş kombinasyonu seçin.`;
+      }
+      return;
+    }
+
+    // Standard modifier + key shortcut:
+    // Use Electron globalShortcut when triggerMode is 'toggle' OR when uIOhook is unavailable
+    const preferGlobal = this.currentSettings.triggerMode === 'toggle' || !this.uiohookActive;
+    if (preferGlobal && isElectronGlobalShortcutCompatible(hotkey, process.platform)) {
       try {
-        globalShortcut.register(this.currentSettings.hotkey, () => {
-          if (this.capturing) return;
+        const ok = globalShortcut.register(hotkey, () => {
+          if (this.capturing || this.busy) return;
           if (this.stateMachine.getState() === 'idle') {
-            this.stateMachine.handleKeyDown({
-              keycode: parseAccelerator(this.currentSettings.hotkey, process.platform)?.keyCode ?? KEY_CODES.Space,
-              ctrlKey: Boolean(parseAccelerator(this.currentSettings.hotkey, process.platform)?.modifiers.has('ctrl')),
-              altKey: Boolean(parseAccelerator(this.currentSettings.hotkey, process.platform)?.modifiers.has('alt')),
-              shiftKey: Boolean(parseAccelerator(this.currentSettings.hotkey, process.platform)?.modifiers.has('shift')),
-              metaKey: Boolean(parseAccelerator(this.currentSettings.hotkey, process.platform)?.modifiers.has('meta')),
-              timestampMs: Date.now(),
-            });
+            this.stateMachine.setExternalLocked(true);
             this.emit('action', { type: 'start', locked: true } satisfies HotkeyAction);
           } else {
             this.stateMachine.forceIdle();
             this.emit('action', { type: 'stop' } satisfies HotkeyAction);
           }
         });
+        if (ok) {
+          this.useGlobalDictationShortcut = true;
+          this.hotkeyBackend = 'globalShortcut';
+          return;
+        }
       } catch {
-        // ignore invalid accelerator
+        // Fall back to uIOhook below if available
       }
+    }
+
+    if (this.uiohookActive) {
+      this.useGlobalDictationShortcut = false;
+      this.hotkeyBackend = 'uiohook';
+    } else {
+      this.hotkeyBackend = 'unavailable';
+      this.hotkeyWarning =
+        'Genel kısayol kaydedilemedi (başka bir uygulama veya işletim sistemi tarafından kullanılıyor olabilir).';
     }
   }
 
+  private matchesModeSwitchInUiohook(e: UiohookKeyEvent): boolean {
+    if (this.modeSwitchHotkeyRegistered || !this.currentSettings.modeSwitchHotkey) {
+      return false;
+    }
+    const parsed = parseAccelerator(this.currentSettings.modeSwitchHotkey, process.platform);
+    if (!parsed || parsed.isModifierOnly || parsed.keyCode !== e.keycode) {
+      return false;
+    }
+    return (
+      parsed.modifiers.has('ctrl') === e.ctrlKey &&
+      parsed.modifiers.has('alt') === e.altKey &&
+      parsed.modifiers.has('shift') === e.shiftKey &&
+      parsed.modifiers.has('meta') === e.metaKey
+    );
+  }
+
+  private dispatchStateMachineAction(action: HotkeyAction): void {
+    // For modifier-only chords (like Ctrl+Alt), buffer initial unlocked 'start' briefly so
+    // multi-key shortcuts like Ctrl+Alt+T or Ctrl+Alt+M never flash the HUD or open the mic.
+    if (this.stateMachine.isModifierOnly()) {
+      if (action.type === 'start' && !action.locked) {
+        this.clearPendingModifierStart();
+        this.pendingModifierStartTimer = setTimeout(() => {
+          this.pendingModifierStartTimer = null;
+          if (!this.capturing && !this.busy && this.stateMachine.getState() === 'holding') {
+            this.emit('action', { type: 'start', locked: false } satisfies HotkeyAction);
+          }
+        }, MODIFIER_CHORD_SETTLE_MS);
+        return;
+      }
+
+      if (action.type === 'lock') {
+        const wasPending = this.clearPendingModifierStart();
+        if (wasPending) {
+          // User completed a quick-tap (< 110ms) before the hold timer elapsed: start immediately locked!
+          this.emit('action', { type: 'start', locked: true } satisfies HotkeyAction);
+          return;
+        }
+        this.emit('action', action);
+        return;
+      }
+
+      if (action.type === 'cancel' || action.type === 'stop') {
+        const wasPending = this.clearPendingModifierStart();
+        if (wasPending) {
+          // Chord was tainted (e.g. Ctrl+Alt+T) or released in < 110ms before recording ever began
+          return;
+        }
+        this.emit('action', action);
+        return;
+      }
+    }
+
+    this.emit('action', action);
+  }
+
   private handleUiohookKeyDown(e: UiohookKeyEvent): void {
+    const mod = getModifierForKeycode(e.keycode);
+    if (mod === 'alt') this.altPhysicallyDown = true;
+    else if (mod === 'shift') this.shiftPhysicallyDown = true;
+    else {
+      this.altPhysicallyDown = e.altKey;
+      this.shiftPhysicallyDown = e.shiftKey;
+    }
+
     if (this.capturing) return;
 
-    // If globalShortcut handles toggle mode, only let uIOhook handle Escape cancel
-    if (this.currentSettings.triggerMode === 'toggle') {
+    // Fallback uIOhook mode-switch if globalShortcut couldn't grab modeSwitchHotkey
+    if (this.matchesModeSwitchInUiohook(e)) {
+      this.handleModeSwitchTrigger();
+      return;
+    }
+
+    // Always allow Escape to cancel active dictation even when globalShortcut handles toggle start/stop
+    if (this.useGlobalDictationShortcut) {
       if (e.keycode === KEY_CODES.Escape && this.stateMachine.getState() !== 'idle') {
         this.stateMachine.forceIdle();
         this.emit('action', { type: 'cancel' } satisfies HotkeyAction);
       }
+      return;
+    }
+
+    if (this.busy && this.stateMachine.getState() === 'idle') {
       return;
     }
 
@@ -207,12 +397,20 @@ export class HotkeyManager extends EventEmitter {
     });
 
     if (action) {
-      this.emit('action', action);
+      this.dispatchStateMachineAction(action);
     }
   }
 
   private handleUiohookKeyUp(e: UiohookKeyEvent): void {
-    if (this.capturing || this.currentSettings.triggerMode === 'toggle') {
+    const mod = getModifierForKeycode(e.keycode);
+    if (mod === 'alt') this.altPhysicallyDown = false;
+    else if (mod === 'shift') this.shiftPhysicallyDown = false;
+    else {
+      this.altPhysicallyDown = e.altKey;
+      this.shiftPhysicallyDown = e.shiftKey;
+    }
+
+    if (this.capturing || this.useGlobalDictationShortcut) {
       return;
     }
 
@@ -226,7 +424,7 @@ export class HotkeyManager extends EventEmitter {
     });
 
     if (action) {
-      this.emit('action', action);
+      this.dispatchStateMachineAction(action);
     }
   }
 }

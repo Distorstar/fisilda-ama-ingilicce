@@ -41,7 +41,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
     <section className="card">
       <div className="card-header">
         <div>
-          <h2 className="card-title">{title}</h2>
+          <h3 className="card-title">{title}</h3>
           <p className="card-desc">{desc}</p>
         </div>
       </div>
@@ -51,17 +51,18 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
           const progress = progressByModel[model.id];
           const isDownloading = downloadingId === model.id;
           const pct = typeof progress?.progress === 'number' ? Math.round(progress.progress) : 0;
+          const isActiveAndReady = model.active && model.downloaded;
 
           return (
-            <div key={model.id} className={`model-row ${model.active ? 'active' : ''}`}>
+            <div key={model.id} className={`model-row ${isActiveAndReady ? 'active' : ''}`}>
               <div className="model-row-main">
                 <div className="model-info">
                   <div className="model-title-line">
                     <span className="model-name">{model.name}</span>
-                    {model.active && <span className="pill-tag active">Active</span>}
+                    {isActiveAndReady && <span className="pill-tag active">Aktif</span>}
                     {model.downloaded ? (
                       <span className="pill-tag ready">
-                        {model.bundled ? 'Bundled · Instant Offline' : 'Offline Ready'} (
+                        {model.bundled ? 'Gömülü · Anında Çevrimdışı' : 'Çevrimdışı Hazır'} (
                         {formatBytes(model.sizeBytesOnDisk)})
                       </span>
                     ) : (
@@ -82,7 +83,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                       disabled={Boolean(downloadingId)}
                       onClick={() => void onDownload(model.id)}
                     >
-                      {isDownloading ? 'Downloading…' : 'Download'}
+                      {isDownloading ? 'İndiriliyor…' : 'İndir'}
                     </button>
                   ) : (
                     <>
@@ -93,7 +94,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                           disabled={Boolean(downloadingId)}
                           onClick={() => void onActivate(model)}
                         >
-                          Set Active
+                          Aktif Yap
                         </button>
                       )}
                       {!model.bundled && (
@@ -103,7 +104,7 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                           disabled={Boolean(downloadingId)}
                           onClick={() => void onDelete(model.id)}
                         >
-                          Delete
+                          Sil
                         </button>
                       )}
                     </>
@@ -118,8 +119,8 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
                   </div>
                   <span className="progress-caption">
                     {progress?.file
-                      ? `Fetching ${progress.file} (${pct}%)`
-                      : 'Preparing local ONNX pipeline…'}
+                      ? `${progress.file} indiriliyor (%${pct})`
+                      : 'Yerel ONNX modeli hazırlanıyor…'}
                   </span>
                 </div>
               )}
@@ -132,30 +133,30 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
 
   return (
     <>
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">100% Local Model Cache</h2>
-            <p className="card-desc">
-              Whisper Medium is pre-bundled inside Fısılda so Turkish-to-English dictation works immediately offline. Optional models download only when requested and always run with{' '}
-              <code>local_files_only: true</code>.
-            </p>
-          </div>
+      <div className="page-header">
+        <div>
+          <h2 className="page-title">Yerel Çevrimdışı Modeller</h2>
+          <p className="page-subtitle">
+            Tüm modeller bilgisayarınızın işlemcisi (CPU) üzerinde ONNX Runtime ile <code>local_files_only: true</code> modunda %100 çevrimdışı çalışır.
+          </p>
         </div>
+      </div>
+
+      <section className="card">
         <div className="diag-grid">
           <div className="diag-item">
-            <span className="diag-key">Pre-Bundled Models Directory</span>
-            <span className="diag-val">{bundledDir || 'Initializing…'}</span>
+            <span className="diag-key">Gömülü Model Dizini</span>
+            <span className="diag-val">{bundledDir || 'Hazırlanıyor…'}</span>
           </div>
           <div className="diag-item">
-            <span className="diag-key">User Model Cache Directory</span>
-            <span className="diag-val">{cacheDir || 'Initializing…'}</span>
+            <span className="diag-key">Kullanıcı Model Önbellek Dizini</span>
+            <span className="diag-val">{cacheDir || 'Hazırlanıyor…'}</span>
           </div>
         </div>
         {errorMessage && (
           <div className="setup-banner">
             <div className="setup-banner-text">
-              <strong>Model operation failed</strong>
+              <strong>Model işlemi başarısız oldu</strong>
               <span>{errorMessage}</span>
             </div>
           </div>
@@ -163,14 +164,14 @@ export const ModelManager: React.FC<ModelManagerProps> = ({
       </section>
 
       {renderSection(
-        'Speech & Turkish → English Translation (Whisper ONNX)',
-        'Whisper Medium is pre-bundled for top Turkish-to-English accuracy. Optional lighter models can be downloaded if needed.',
+        'Konuşma Tanıma ve Türkçe → İngilizce Çeviri (Whisper ONNX)',
+        'En yüksek Türkçe → İngilizce çeviri doğruluğu için Whisper Medium uygulama içinde gömülü gelir. İhtiyaç halinde daha hafif modeller indirilebilir.',
         whisperModels,
       )}
 
       {renderSection(
-        'Optional Stage 2 Smart Cleanup (Qwen 2.5 Instruct ONNX)',
-        'Optional local instruct LLM for extra multi-clause polishing. Instant Smart Rules always run in <1ms without downloading an LLM.',
+        'İsteğe Bağlı 2. Aşama Akıllı Düzenleme (Qwen 2.5 Instruct ONNX)',
+        'Uzun paragrafları akıcılaştırmak için isteğe bağlı yerel dil modeli. Anlık Akıllı Kurallar herhangi bir LLM indirmeden her zaman <1 ms içinde çalışır.',
         llmModels,
       )}
     </>

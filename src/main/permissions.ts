@@ -28,6 +28,9 @@ export function detectDisplayServer(): 'x11' | 'wayland' | 'native' {
 export async function getSystemCapabilities(options: {
   uiohookActive: boolean;
   uiohookError?: string;
+  hotkeyBackend: 'uiohook' | 'globalShortcut' | 'unavailable';
+  hotkeyWarning?: string;
+  modeSwitchHotkeyRegistered: boolean;
   modelsCacheDir: string;
   bundledModelsDir: string;
 }): Promise<SystemCapabilities> {
@@ -66,7 +69,7 @@ export async function getSystemCapabilities(options: {
         pasteToolName = 'uIOhook / XWayland';
       } else {
         pasteToolAvailable = false;
-        pasteToolName = 'Install wtype or ydotool for Wayland auto-paste';
+        pasteToolName = 'Wayland otomatik yapıştırma için wtype veya ydotool kurun';
       }
     } else {
       if (options.uiohookActive) {
@@ -77,7 +80,7 @@ export async function getSystemCapabilities(options: {
         pasteToolName = 'xdotool (X11)';
       } else {
         pasteToolAvailable = false;
-        pasteToolName = 'Install xdotool for X11 auto-paste';
+        pasteToolName = 'X11 otomatik yapıştırma için xdotool kurun';
       }
     }
   }
@@ -87,6 +90,9 @@ export async function getSystemCapabilities(options: {
     displayServer,
     uiohookActive: options.uiohookActive,
     uiohookError: options.uiohookError,
+    hotkeyBackend: options.hotkeyBackend,
+    hotkeyWarning: options.hotkeyWarning,
+    modeSwitchHotkeyRegistered: options.modeSwitchHotkeyRegistered,
     pasteToolAvailable,
     pasteToolName,
     micAccessStatus,

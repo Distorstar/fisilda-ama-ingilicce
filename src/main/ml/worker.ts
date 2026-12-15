@@ -21,7 +21,7 @@ import { isKnownWhisperSilenceHallucination } from '../cleanup/hallucinations';
 import {
   buildCleanupChatMessages,
   deterministicSmartCleanup,
-  validateCleanedOutput,
+  validateCleanedOutputWithMeta,
 } from '../cleanup/smartCleanup';
 
 interface WorkerInitData {
@@ -53,6 +53,7 @@ type WorkerRequest =
       type: 'test-cleanup';
       text: string;
       mode: DictationMode;
+      spokenLanguage?: SpokenLanguage;
       useLlm: boolean;
       cleanupLlmModel: CleanupLlmModelId;
       llmCacheDir?: string;
@@ -261,10 +262,10 @@ async function runLlmPolish(
     reply = generated;
   }
 
-  const validated = validateCleanedOutput(reply, draftText);
+  const validated = validateCleanedOutputWithMeta(reply, draftText);
   return {
-    text: validated,
-    usedLlm: validated !== '' && validated !== reply ? true : reply.trim() !== '',
+    text: validated.text,
+    usedLlm: validated.accepted,
   };
 }
 
@@ -425,7 +426,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
 
     case 'test-cleanup': {
       const startedAt = Date.now();
-      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : 'auto';
+      const targetLanguage =
+        msg.mode === 'tr-to-en' ? 'english' : (msg.spokenLanguage ?? 'auto');
       const stage1Text = deterministicSmartCleanup(msg.text, { targetLanguage });
       let finalText = stage1Text;
       let usedLlm = false;

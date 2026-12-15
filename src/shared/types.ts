@@ -19,6 +19,8 @@ export type ModelId = WhisperModelId | CleanupLlmModelId;
 
 export type ModelKind = 'whisper' | 'llm';
 
+export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
+
 export interface AppSettings {
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;
@@ -40,8 +42,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   cleanupTier: 'rules-only',
   whisperModel: 'onnx-community/whisper-medium-ONNX',
   cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
-  hotkey: 'CommandOrControl+Shift+Space',
-  modeSwitchHotkey: 'CommandOrControl+Shift+M',
+  hotkey: 'Ctrl+Alt',
+  modeSwitchHotkey: 'Ctrl+Alt+M',
   triggerMode: 'hybrid',
   microphoneDeviceId: 'default',
   autoPaste: true,
@@ -119,6 +121,9 @@ export interface SystemCapabilities {
   displayServer: 'x11' | 'wayland' | 'native';
   uiohookActive: boolean;
   uiohookError?: string;
+  hotkeyBackend: 'uiohook' | 'globalShortcut' | 'unavailable';
+  hotkeyWarning?: string;
+  modeSwitchHotkeyRegistered: boolean;
   pasteToolAvailable: boolean;
   pasteToolName: string;
   micAccessStatus: string;
@@ -157,6 +162,7 @@ export interface CleanupPreviewResult {
 export interface FisildaApi {
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  resetSettings: () => Promise<AppSettings>;
   getModels: () => Promise<ModelStatus[]>;
   downloadModel: (modelId: ModelId) => Promise<ModelStatus[]>;
   deleteModel: (modelId: ModelId) => Promise<ModelStatus[]>;
@@ -169,14 +175,22 @@ export interface FisildaApi {
   copyToClipboard: (text: string) => Promise<void>;
   startStudioDictation: () => Promise<void>;
   stopStudioDictation: () => Promise<void>;
+  stopDictation: () => Promise<void>;
   cancelDictation: () => Promise<void>;
-  testSmartCleanup: (text: string, mode: DictationMode, useLlm: boolean) => Promise<CleanupPreviewResult>;
+  testSmartCleanup: (
+    text: string,
+    mode: DictationMode,
+    useLlm: boolean,
+    spokenLanguage?: SpokenLanguage,
+  ) => Promise<CleanupPreviewResult>;
 
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
   reportHudError: (message: string, source: DictationSource) => Promise<void>;
   onHudState: (listener: (payload: HudPayload) => void) => () => void;
-  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string }) => void) => () => void;
+  onHudStartRecording: (
+    listener: (payload: { source: DictationSource; deviceId: string }) => void,
+  ) => () => void;
   onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) => () => void;
   onHudCancelRecording: (listener: () => void) => () => void;
 
@@ -185,4 +199,5 @@ export interface FisildaApi {
   onModelProgress: (listener: (event: DownloadProgressEvent) => void) => () => void;
   onDictationResult: (listener: (result: DictationCompletedEvent) => void) => () => void;
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) => () => void;
+  onNavigateTab: (listener: (tab: AppTabId) => void) => () => void;
 }

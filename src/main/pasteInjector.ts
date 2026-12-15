@@ -9,6 +9,7 @@ const execFileAsync = promisify(execFile);
 
 export interface UiohookAdapter {
   active: boolean;
+  hasConflictingModifiersHeld?: () => boolean;
   keyTap: (key: number, modifiers?: number[]) => void;
 }
 
@@ -16,7 +17,21 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function runFallbackPaste(displayServer: 'x11' | 'wayland' | 'native'): Promise<{ pasted: boolean; method: string }> {
+async function waitForModifierRelease(adapter: UiohookAdapter, maxWaitMs = 280): Promise<void> {
+  if (!adapter.hasConflictingModifiersHeld) {
+    await delay(50);
+    return;
+  }
+  const deadline = Date.now() + maxWaitMs;
+  while (adapter.hasConflictingModifiersHeld() && Date.now() < deadline) {
+    await delay(25);
+  }
+  await delay(35);
+}
+
+async function runFallbackPaste(
+  displayServer: 'x11' | 'wayland' | 'native',
+): Promise<{ pasted: boolean; method: string }> {
   if (process.platform === 'darwin') {
     try {
       await execFileAsync(
@@ -86,8 +101,9 @@ export async function deliverText(
     return { pasted: false, method: 'clipboard-only' };
   }
 
-  // Allow any held modifier keys from the global shortcut to release cleanly
-  await delay(50);
+  // Wait until any physically held Alt/Shift modifiers from the global hotkey (e.g. Ctrl+Alt) release
+  // so Ctrl+V is never accidentally delivered as Ctrl+Alt+V.
+  await waitForModifierRelease(uiohookAdapter);
 
   const displayServer = detectDisplayServer();
   let result: { pasted: boolean; method: string } = { pasted: false, method: 'clipboard-only' };
@@ -116,7 +132,7 @@ export async function deliverText(
   }
 
   if (settings.restoreClipboard && result.pasted) {
-    await delay(200);
+    await delay(350);
     await clipboard.writeText(previousClipboard);
   }
 

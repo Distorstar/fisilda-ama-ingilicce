@@ -102,13 +102,39 @@ describe('deterministicSmartCleanup', () => {
     ).toBe('İlk olarak API loglarına bakalım.');
   });
 
-  it('preserves canonical casing for technical acronyms and frameworks', () => {
+  it('preserves canonical casing for technical acronyms while keeping English verb "react" lowercase', () => {
     expect(
       deterministicSmartCleanup(
         'please open a pr on github using typescript and docker for the api',
         { targetLanguage: 'english' },
       ),
     ).toBe('Please open a PR on GitHub using TypeScript and Docker for the API.');
+
+    expect(
+      deterministicSmartCleanup('how did the users react to the new react component', {
+        targetLanguage: 'english',
+      }),
+    ).toBe('How did the users react to the new React component.');
+  });
+
+  it('preserves Turkish word "er", resolves period-separated self-corrections, and auto-detects Turkish İ casing', () => {
+    expect(
+      deterministicSmartCleanup('Yani er ya da geç bu işi bitireceğiz', {
+        targetLanguage: 'turkish',
+      }),
+    ).toBe('Er ya da geç bu işi bitireceğiz.');
+
+    expect(
+      deterministicSmartCleanup("Let's meet on Tuesday. No, sorry, on Wednesday.", {
+        targetLanguage: 'english',
+      }),
+    ).toBe("Let's meet on Wednesday.");
+
+    expect(
+      deterministicSmartCleanup('ilk önce şunu kontrol edelim', {
+        targetLanguage: 'auto',
+      }),
+    ).toBe('İlk önce şunu kontrol edelim.');
   });
 });
 

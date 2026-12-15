@@ -9,7 +9,7 @@ on:
       tag:
         description: 'Release tag to publish assets to'
         required: true
-        default: 'v0.1.0'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -69,6 +69,6 @@ jobs:
             exit 1
           fi
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --title "Fısılda $RELEASE_TAG — Offline Turkish-to-English Dictation" --generate-notes || true
+            gh release create "$RELEASE_TAG" --title "Fısılda $RELEASE_TAG — Çevrimdışı Türkçe → İngilizce Sesli Dikte" --generate-notes || true
           fi
           gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber

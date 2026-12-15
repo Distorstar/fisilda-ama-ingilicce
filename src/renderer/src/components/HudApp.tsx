@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { DictationSource, HudPayload } from '../../../shared/types';
+import type { HudPayload } from '../../../shared/types';
 import { AudioRecorder } from '../audio/audioRecorder';
 
 const INITIAL_BARS = new Array<number>(24).fill(0.12);
@@ -57,7 +57,7 @@ export const HudApp: React.FC = () => {
       } catch (err) {
         stopTimer();
         const message =
-          err instanceof Error ? err.message : 'Microphone permission denied or unavailable';
+          err instanceof Error ? err.message : 'Mikrofon izni reddedildi veya cihaz kullanılamıyor';
         await window.fisilda.reportHudError(message, source);
       }
     });
@@ -74,7 +74,7 @@ export const HudApp: React.FC = () => {
           source,
         });
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to process audio';
+        const message = err instanceof Error ? err.message : 'Ses kaydı işlenemedi';
         await window.fisilda.reportHudError(message, source);
       }
     });
@@ -102,15 +102,14 @@ export const HudApp: React.FC = () => {
         ? 'TR'
         : hudState.sameLanguageSource === 'english'
           ? 'EN'
-          : 'AUTO';
+          : 'OTO';
 
-  const handleStopClick = () => {
-    const src: DictationSource = hudState.source;
-    if (src === 'studio-test') {
-      void window.fisilda.stopStudioDictation();
-    } else {
-      void window.fisilda.cancelDictation();
-    }
+  const handleFinishClick = () => {
+    void window.fisilda.stopDictation();
+  };
+
+  const handleCancelClick = () => {
+    void window.fisilda.cancelDictation();
   };
 
   return (
@@ -133,7 +132,7 @@ export const HudApp: React.FC = () => {
 
         <div className="hud-center">
           {hudState.phase === 'listening' ? (
-            <div className="hud-waveform" aria-label="Live microphone waveform">
+            <div className="hud-waveform" aria-label="Canlı mikrofon ses dalgası">
               {bars.map((val, idx) => (
                 <div
                   key={idx}
@@ -143,39 +142,53 @@ export const HudApp: React.FC = () => {
               ))}
             </div>
           ) : hudState.phase === 'processing' ? (
-            <span className="hud-status-text">
-              {hudState.mode === 'tr-to-en'
-                ? 'Translating Turkish → English…'
-                : hudState.message || 'Transcribing offline…'}
-            </span>
+            <>
+              <span className="hud-spinner" aria-hidden="true" />
+              <span className="hud-status-text">
+                {hudState.mode === 'tr-to-en'
+                  ? 'TR → EN çevriliyor…'
+                  : hudState.message || 'Çevrimdışı çözümleniyor…'}
+              </span>
+            </>
           ) : hudState.phase === 'done' ? (
-            <span className="hud-status-text">{hudState.message || 'Done'}</span>
+            <span className="hud-status-text">{hudState.message || 'Tamamlandı'}</span>
           ) : hudState.phase === 'empty' ? (
             <span className="hud-status-text muted">
-              {hudState.message || 'No speech detected'}
+              {hudState.message || 'Konuşma algılanmadı'}
             </span>
           ) : hudState.phase === 'error' ? (
-            <span className="hud-status-text">{hudState.message || 'Dictation error'}</span>
+            <span className="hud-status-text">{hudState.message || 'Dikte hatası'}</span>
           ) : (
-            <span className="hud-status-text muted">Ready offline</span>
+            <span className="hud-status-text muted">Çevrimdışı hazır</span>
           )}
         </div>
 
         <div className="hud-right">
           {hudState.phase === 'listening' && (
             <>
-              {hudState.locked && <span className="hud-lock-tag">LOCKED</span>}
+              <span className={`hud-lock-tag ${hudState.locked ? '' : 'hold'}`}>
+                {hudState.locked ? 'KİLİTLİ' : 'BASILI'}
+              </span>
               <span className="hud-timer">{formatElapsed(elapsedSec)}</span>
               {hudState.locked && (
                 <button
                   type="button"
-                  className="hud-stop-btn"
-                  onClick={handleStopClick}
-                  title="Stop or cancel dictation"
+                  className="hud-action-btn finish"
+                  onClick={handleFinishClick}
+                  title="Dikteyi bitir ve yazdır"
                 >
-                  {hudState.source === 'studio-test' ? 'Stop' : 'Esc'}
+                  Bitti
                 </button>
               )}
+              <button
+                type="button"
+                className="hud-action-btn cancel"
+                onClick={handleCancelClick}
+                title="Dikteyi iptal et (Esc)"
+                aria-label="Dikteyi iptal et"
+              >
+                ✕
+              </button>
             </>
           )}
         </div>

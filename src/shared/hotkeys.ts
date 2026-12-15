@@ -5,8 +5,9 @@ export type ModifierName = 'ctrl' | 'alt' | 'shift' | 'meta';
 export interface ParsedAccelerator {
   raw: string;
   modifiers: Set<ModifierName>;
-  keyName: string;
-  keyCode: number;
+  keyName: string | null;
+  keyCode: number | null;
+  isModifierOnly: boolean;
 }
 
 /**
@@ -99,6 +100,17 @@ export const KEY_CODES = {
   MetaRight: 3676,
 } as const;
 
+const MODIFIER_KEY_NAMES = new Set([
+  'Ctrl',
+  'CtrlRight',
+  'Alt',
+  'AltRight',
+  'Shift',
+  'ShiftRight',
+  'Meta',
+  'MetaRight',
+]);
+
 const KEY_ALIASES: Record<string, keyof typeof KEY_CODES> = {
   SPACE: 'Space',
   SPACEBAR: 'Space',
@@ -147,18 +159,54 @@ const KEY_ALIASES: Record<string, keyof typeof KEY_CODES> = {
   QUOTE: 'Quote',
 };
 
+const DISPLAY_KEY_NAMES: Record<string, string> = {
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  Backquote: '`',
+  Semicolon: ';',
+  Equal: '=',
+  Comma: ',',
+  Minus: '-',
+  Period: '.',
+  Slash: '/',
+  BracketLeft: '[',
+  Backslash: '\\',
+  BracketRight: ']',
+  Quote: "'",
+  PageUp: 'PgUp',
+  PageDown: 'PgDn',
+};
+
+export function getModifierForKeycode(keycode: number): ModifierName | null {
+  if (keycode === KEY_CODES.Ctrl || keycode === KEY_CODES.CtrlRight) return 'ctrl';
+  if (keycode === KEY_CODES.Alt || keycode === KEY_CODES.AltRight) return 'alt';
+  if (keycode === KEY_CODES.Shift || keycode === KEY_CODES.ShiftRight) return 'shift';
+  if (keycode === KEY_CODES.Meta || keycode === KEY_CODES.MetaRight) return 'meta';
+  return null;
+}
+
+export function isModifierKeycode(keycode: number): boolean {
+  return getModifierForKeycode(keycode) !== null;
+}
+
 function normalizeKeyToken(token: string): keyof typeof KEY_CODES | null {
-  const upper = token.trim().toUpperCase();
-  if (upper in KEY_CODES) {
-    return upper as keyof typeof KEY_CODES;
-  }
+  const trimmed = token.trim();
+  const upper = trimmed.toUpperCase();
+
   if (upper in KEY_ALIASES) {
     return KEY_ALIASES[upper];
   }
-  // Handle F1..F12
-  if (/^F([1-9]|1[0-2])$/.test(upper)) {
-    return upper as keyof typeof KEY_CODES;
+
+  // Case-insensitive match against KEY_CODES except pure modifier entries
+  for (const key of Object.keys(KEY_CODES) as Array<keyof typeof KEY_CODES>) {
+    if (MODIFIER_KEY_NAMES.has(key)) continue;
+    if (key.toUpperCase() === upper) {
+      return key;
+    }
   }
+
   return null;
 }
 
@@ -166,6 +214,8 @@ export function parseAccelerator(
   accelerator: string,
   platform: NodeJS.Platform = 'linux',
 ): ParsedAccelerator | null {
+  if (!accelerator || typeof accelerator !== 'string') return null;
+
   const parts = accelerator
     .split('+')
     .map((p) => p.trim())
@@ -186,33 +236,84 @@ export function parseAccelerator(
       modifiers.add('alt');
     } else if (lower === 'shift') {
       modifiers.add('shift');
-    } else if (lower === 'meta' || lower === 'super' || lower === 'cmd' || lower === 'command') {
+    } else if (lower === 'meta' || lower === 'super' || lower === 'cmd' || lower === 'command' || lower === 'win') {
       modifiers.add('meta');
     } else {
+      if (mainKey !== null) {
+        // Reject multiple non-modifier keys in a single accelerator
+        return null;
+      }
       const normalized = normalizeKeyToken(part);
       if (!normalized) return null;
       mainKey = normalized;
     }
   }
 
-  if (!mainKey) return null;
+  if (!mainKey) {
+    // Allow modifier-only chords with at least 2 distinct modifiers (e.g. Ctrl+Alt, Ctrl+Shift)
+    if (modifiers.size < 2) {
+      return null;
+    }
+    return {
+      raw: accelerator,
+      modifiers,
+      keyName: null,
+      keyCode: null,
+      isModifierOnly: true,
+    };
+  }
 
   return {
     raw: accelerator,
     modifiers,
     keyName: mainKey,
     keyCode: KEY_CODES[mainKey],
+    isModifierOnly: false,
   };
+}
+
+export function isModifierOnlyAccelerator(
+  accelerator: string,
+  platform: NodeJS.Platform = 'linux',
+): boolean {
+  return Boolean(parseAccelerator(accelerator, platform)?.isModifierOnly);
+}
+
+export function isElectronGlobalShortcutCompatible(
+  accelerator: string,
+  platform: NodeJS.Platform = 'linux',
+): boolean {
+  const parsed = parseAccelerator(accelerator, platform);
+  return Boolean(parsed && !parsed.isModifierOnly);
+}
+
+export function acceleratorsConflict(
+  a: string,
+  b: string,
+  platform: NodeJS.Platform = 'linux',
+): boolean {
+  const pa = parseAccelerator(a, platform);
+  const pb = parseAccelerator(b, platform);
+  if (!pa || !pb) return false;
+  if (pa.isModifierOnly !== pb.isModifierOnly) return false;
+  if (pa.keyCode !== pb.keyCode) return false;
+  if (pa.modifiers.size !== pb.modifiers.size) return false;
+  for (const mod of pa.modifiers) {
+    if (!pb.modifiers.has(mod)) return false;
+  }
+  return true;
 }
 
 export function formatAcceleratorForDisplay(
   accelerator: string,
   platform: NodeJS.Platform = 'linux',
 ): string {
+  if (!accelerator) return 'Yok';
   return accelerator
     .split('+')
     .map((part) => {
-      const lower = part.trim().toLowerCase();
+      const trimmed = part.trim();
+      const lower = trimmed.toLowerCase();
       if (lower === 'commandorcontrol' || lower === 'cmdorctrl') {
         return platform === 'darwin' ? '⌘' : 'Ctrl';
       }
@@ -225,10 +326,10 @@ export function formatAcceleratorForDisplay(
       if (lower === 'shift') {
         return platform === 'darwin' ? '⇧' : 'Shift';
       }
-      if (lower === 'meta' || lower === 'super' || lower === 'cmd' || lower === 'command') {
+      if (lower === 'meta' || lower === 'super' || lower === 'cmd' || lower === 'command' || lower === 'win') {
         return platform === 'darwin' ? '⌘' : platform === 'win32' ? 'Win' : 'Super';
       }
-      return part.trim();
+      return DISPLAY_KEY_NAMES[trimmed] ?? trimmed;
     })
     .join(platform === 'darwin' ? ' ' : ' + ');
 }
@@ -255,7 +356,15 @@ export class HotkeyStateMachine {
   private pressedAtMs = 0;
   private readonly hybridTapThresholdMs: number;
   private triggerMode: TriggerMode;
+  private platform: NodeJS.Platform;
   private target: ParsedAccelerator | null;
+
+  // Modifier-only chord state guards
+  private suppressedUntilModifiersClear = false;
+  private pendingModifierToggleStart = false;
+  private pendingModifierLockedStop = false;
+  private lastWinLeftCtrlDownAtMs = -1000;
+  private leftCtrlWasAlreadyHeld = false;
 
   constructor(
     accelerator: string,
@@ -263,6 +372,7 @@ export class HotkeyStateMachine {
     platform: NodeJS.Platform = 'linux',
     hybridTapThresholdMs = 260,
   ) {
+    this.platform = platform;
     this.target = parseAccelerator(accelerator, platform);
     this.triggerMode = triggerMode;
     this.hybridTapThresholdMs = hybridTapThresholdMs;
@@ -273,21 +383,80 @@ export class HotkeyStateMachine {
     triggerMode: TriggerMode,
     platform: NodeJS.Platform = 'linux',
   ): void {
+    this.platform = platform;
     this.target = parseAccelerator(accelerator, platform);
     this.triggerMode = triggerMode;
-    this.state = 'idle';
+    this.forceIdle();
   }
 
   public getState(): HotkeyState {
     return this.state;
   }
 
-  public forceIdle(): void {
-    this.state = 'idle';
+  public isModifierOnly(): boolean {
+    return Boolean(this.target?.isModifierOnly);
   }
 
-  private matchesAccelerator(event: KeyEventInput): boolean {
+  public forceIdle(): void {
+    this.state = 'idle';
+    this.pendingModifierToggleStart = false;
+    this.pendingModifierLockedStop = false;
+    this.suppressedUntilModifiersClear = false;
+  }
+
+  public suppressCurrentChord(): void {
+    if (this.state === 'holding') {
+      this.state = 'idle';
+    }
+    this.pendingModifierToggleStart = false;
+    this.pendingModifierLockedStop = false;
+    if (this.target?.isModifierOnly) {
+      this.suppressedUntilModifiersClear = true;
+    }
+  }
+
+  /**
+   * Synchronizes state when dictation is started externally (e.g. from Studio button or System Tray)
+   * so Escape and the global hotkey can stop or cancel seamlessly.
+   */
+  public setExternalLocked(locked: boolean): void {
+    this.pendingModifierToggleStart = false;
+    this.pendingModifierLockedStop = false;
+    this.suppressedUntilModifiersClear = false;
+    this.state = locked ? 'locked' : 'idle';
+  }
+
+  private getEffectiveModifiersOnDown(event: KeyEventInput): Record<ModifierName, boolean> {
+    const keyMod = getModifierForKeycode(event.keycode);
+    return {
+      ctrl: event.ctrlKey || keyMod === 'ctrl',
+      alt: event.altKey || keyMod === 'alt',
+      shift: event.shiftKey || keyMod === 'shift',
+      meta: event.metaKey || keyMod === 'meta',
+    };
+  }
+
+  private allRequiredModifiersHeld(mods: Record<ModifierName, boolean>): boolean {
     if (!this.target) return false;
+    for (const req of this.target.modifiers) {
+      if (!mods[req]) return false;
+    }
+    return true;
+  }
+
+  private modifiersMatchTarget(mods: Record<ModifierName, boolean>): boolean {
+    if (!this.target) return false;
+    const req = this.target.modifiers;
+    return (
+      req.has('ctrl') === mods.ctrl &&
+      req.has('alt') === mods.alt &&
+      req.has('shift') === mods.shift &&
+      req.has('meta') === mods.meta
+    );
+  }
+
+  private matchesStandardAccelerator(event: KeyEventInput): boolean {
+    if (!this.target || this.target.isModifierOnly) return false;
     if (event.keycode !== this.target.keyCode) return false;
 
     const req = this.target.modifiers;
@@ -299,13 +468,165 @@ export class HotkeyStateMachine {
     );
   }
 
+  private isWindowsSyntheticAltGr(event: KeyEventInput): boolean {
+    if (this.platform !== 'win32') return false;
+    if (
+      event.keycode === KEY_CODES.AltRight &&
+      !this.leftCtrlWasAlreadyHeld &&
+      event.timestampMs - this.lastWinLeftCtrlDownAtMs >= 0 &&
+      event.timestampMs - this.lastWinLeftCtrlDownAtMs <= 10
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  private handleModifierOnlyKeyDown(event: KeyEventInput): HotkeyAction | null {
+    if (!this.target) return null;
+
+    if (event.keycode === KEY_CODES.Ctrl) {
+      this.leftCtrlWasAlreadyHeld = event.ctrlKey && this.state !== 'idle';
+      this.lastWinLeftCtrlDownAtMs = event.timestampMs;
+    }
+
+    const effectiveMods = this.getEffectiveModifiersOnDown(event);
+    const allReqHeld = this.allRequiredModifiersHeld(effectiveMods);
+
+    if (event.keycode === KEY_CODES.Escape && this.state !== 'idle') {
+      this.forceIdle();
+      if (allReqHeld) {
+        this.suppressedUntilModifiersClear = true;
+      }
+      return { type: 'cancel' };
+    }
+
+    const keyMod = getModifierForKeycode(event.keycode);
+    const isRequiredModifierKey = keyMod !== null && this.target.modifiers.has(keyMod);
+    const exactChordMatch = this.modifiersMatchTarget(effectiveMods);
+
+    // If any non-required key (e.g. 'T' in Ctrl+Alt+T, 'M' in Ctrl+Alt+M, or extra Shift) is pressed:
+    if (!isRequiredModifierKey) {
+      this.pendingModifierToggleStart = false;
+      this.pendingModifierLockedStop = false;
+
+      if (this.state === 'holding') {
+        this.state = 'idle';
+        if (allReqHeld) {
+          this.suppressedUntilModifiersClear = true;
+        }
+        return { type: 'cancel' };
+      }
+
+      if (allReqHeld) {
+        this.suppressedUntilModifiersClear = true;
+      }
+      return null;
+    }
+
+    // Windows AltGr guard (Turkish Q / European keyboards synthesize LCtrl + RAlt on single AltGr press)
+    if (this.isWindowsSyntheticAltGr(event)) {
+      if (allReqHeld) {
+        this.suppressedUntilModifiersClear = true;
+      }
+      this.pendingModifierToggleStart = false;
+      this.pendingModifierLockedStop = false;
+      return null;
+    }
+
+    if (this.suppressedUntilModifiersClear) {
+      return null;
+    }
+
+    if (!exactChordMatch) {
+      return null;
+    }
+
+    if (this.state === 'holding') {
+      // Ignore OS key auto-repeat while holding the modifier chord
+      return null;
+    }
+
+    if (this.state === 'locked') {
+      // Defer stopping until pure modifier release so Ctrl+Alt+M / Ctrl+Alt+<Key> won't stop locked dictation
+      this.pendingModifierLockedStop = true;
+      return null;
+    }
+
+    // state === 'idle'
+    if (this.triggerMode === 'toggle') {
+      this.pendingModifierToggleStart = true;
+      this.pressedAtMs = event.timestampMs;
+      return null;
+    }
+
+    // 'hold' or 'hybrid'
+    this.state = 'holding';
+    this.pressedAtMs = event.timestampMs;
+    return { type: 'start', locked: false };
+  }
+
+  private handleModifierOnlyKeyUp(event: KeyEventInput): HotkeyAction | null {
+    if (!this.target) return null;
+
+    const keyMod = getModifierForKeycode(event.keycode);
+    const releasedRequiredModifier = keyMod !== null && this.target.modifiers.has(keyMod);
+
+    if (!releasedRequiredModifier) {
+      return null;
+    }
+
+    if (this.suppressedUntilModifiersClear) {
+      this.suppressedUntilModifiersClear = false;
+      this.pendingModifierToggleStart = false;
+      this.pendingModifierLockedStop = false;
+      return null;
+    }
+
+    if (this.pendingModifierLockedStop && this.state === 'locked') {
+      this.pendingModifierLockedStop = false;
+      this.state = 'idle';
+      return { type: 'stop' };
+    }
+
+    if (this.pendingModifierToggleStart && this.state === 'idle') {
+      this.pendingModifierToggleStart = false;
+      this.state = 'locked';
+      return { type: 'start', locked: true };
+    }
+
+    if (this.state !== 'holding') {
+      return null;
+    }
+
+    if (this.triggerMode === 'hold') {
+      this.state = 'idle';
+      return { type: 'stop' };
+    }
+
+    // Hybrid mode: quick tap locks hands-free; long hold stops on release
+    const heldMs = event.timestampMs - this.pressedAtMs;
+    if (heldMs < this.hybridTapThresholdMs) {
+      this.state = 'locked';
+      return { type: 'lock' };
+    }
+
+    this.state = 'idle';
+    return { type: 'stop' };
+  }
+
   public handleKeyDown(event: KeyEventInput): HotkeyAction | null {
+    if (!this.target) return null;
+
+    if (this.target.isModifierOnly) {
+      return this.handleModifierOnlyKeyDown(event);
+    }
+
     if (event.keycode === KEY_CODES.Escape && this.state !== 'idle') {
       this.state = 'idle';
       return { type: 'cancel' };
     }
 
-    if (!this.matchesAccelerator(event)) {
+    if (!this.matchesStandardAccelerator(event)) {
       return null;
     }
 
@@ -349,7 +670,13 @@ export class HotkeyStateMachine {
   }
 
   public handleKeyUp(event: KeyEventInput): HotkeyAction | null {
-    if (!this.target || this.state !== 'holding') {
+    if (!this.target) return null;
+
+    if (this.target.isModifierOnly) {
+      return this.handleModifierOnlyKeyUp(event);
+    }
+
+    if (this.state !== 'holding') {
       return null;
     }
 

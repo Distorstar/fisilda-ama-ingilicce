@@ -1,19 +1,18 @@
 import path from 'node:path';
 import { BrowserWindow, screen, shell, type NativeImage } from 'electron';
 
-const HUD_WIDTH = 388;
+const HUD_WIDTH = 420;
 const HUD_HEIGHT = 92;
 
 export function createMainWindow(icon?: NativeImage): BrowserWindow {
   const win = new BrowserWindow({
-    width: 1060,
+    width: 1080,
     height: 740,
-    minWidth: 840,
-    minHeight: 600,
+    minWidth: 780,
+    minHeight: 580,
     show: false,
-    autoHideMenuBar: true,
-    backgroundColor: '#141413',
-    title: 'Fısılda — Offline Turkish-to-English Dictation',
+    backgroundColor: '#131312',
+    title: 'Fısılda — Çevrimdışı Türkçe → İngilizce Sesli Dikte',
     icon,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
@@ -21,6 +20,11 @@ export function createMainWindow(icon?: NativeImage): BrowserWindow {
       nodeIntegration: false,
     },
   });
+
+  if (process.platform !== 'darwin') {
+    win.setMenuBarVisibility(false);
+    win.removeMenu();
+  }
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
