@@ -359,30 +359,35 @@ export class AppTray {
           'Speak Turkish → Write English (TR → EN)',
         ),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'tr-to-en',
         click: () => this.callbacks.onSelectModeAndLanguage('tr-to-en'),
       },
       {
         label: t('Aynı Dil — Türkçe (TR)', 'Same Language — Turkish (TR)'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'turkish',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'turkish'),
       },
       {
         label: t('Aynı Dil — İngilizce (EN)', 'Same Language — English (EN)'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'english',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'english'),
       },
       {
         label: t('Aynı Dil — Otomatik Algıla', 'Same Language — Auto-detect'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'auto',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'auto'),
       },
       { type: 'separator' },
       {
         label: t('Tetikleme Modu', 'Shortcut Behavior'),
+        enabled: !isListening && !isProcessing,
         submenu: triggerItems.map(([mode, label]) => ({
           label,
           type: 'radio' as const,
@@ -392,6 +397,7 @@ export class AppTray {
       },
       {
         label: t('Akıllı Metin Temizleme', 'Text Cleanup'),
+        enabled: !isListening && !isProcessing,
         submenu: cleanupItems.map(([tier, label]) => ({
           label,
           type: 'radio' as const,
@@ -401,6 +407,7 @@ export class AppTray {
       },
       {
         label: t('Odaktaki Uygulamaya Otomatik Yapıştır', 'Auto-Paste Into Focused App'),
+        enabled: !isListening && !isProcessing,
         type: 'checkbox',
         checked: settings.autoPaste,
         click: () => this.callbacks.onUpdatePatch({ autoPaste: !settings.autoPaste }),

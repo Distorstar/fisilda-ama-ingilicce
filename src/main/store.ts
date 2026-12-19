@@ -53,23 +53,19 @@ export class AppStore {
 
       this.settings = merged;
       if (needsMigrationWrite) {
-        await this.enqueueWrite(this.settingsPath, {
-          ...this.settings,
-          _schemaVersion: CURRENT_SCHEMA_VERSION,
-        });
+        await this.persistSettings(this.settings);
       }
     } catch {
       this.settings = { ...DEFAULT_SETTINGS };
-      await this.enqueueWrite(this.settingsPath, {
-        ...this.settings,
-        _schemaVersion: CURRENT_SCHEMA_VERSION,
-      });
+      await this.persistSettings(this.settings);
     }
 
     try {
       const rawHist = await fs.readFile(this.historyPath, 'utf-8');
       const parsedHist = JSON.parse(rawHist) as HistoryEntry[];
-      this.history = Array.isArray(parsedHist) ? parsedHist.filter(validHistory).slice(0, MAX_HISTORY_ENTRIES) : [];
+      this.history = Array.isArray(parsedHist)
+        ? parsedHist.filter(validHistory).slice(0, MAX_HISTORY_ENTRIES)
+        : [];
     } catch {
       this.history = [];
     }
@@ -77,11 +73,10 @@ export class AppStore {
     this.loaded = true;
   }
 
-  private enqueueWrite(targetPath: string, data: unknown): Promise<void> {
-    const next = this.writeQueue.then(
-      () => this.atomicWrite(targetPath, data),
-      () => this.atomicWrite(targetPath, data),
-    );
+  // Compute a change against the last successful write. Failed writes must
+  // never surface as saved preferences or reappear in a later history file.
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.writeQueue.then(task);
     this.writeQueue = next.then(
       () => undefined,
       () => undefined,
@@ -105,48 +100,47 @@ export class AppStore {
     return { ...this.settings };
   }
 
+  private async persistSettings(next: AppSettings): Promise<AppSettings> {
+    await this.atomicWrite(this.settingsPath, { ...next, _schemaVersion: CURRENT_SCHEMA_VERSION });
+    this.settings = next;
+    return this.getSettings();
+  }
+
   public async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
     await this.load();
-    this.settings = readSettings(patch, this.settings);
-    await this.enqueueWrite(this.settingsPath, {
-      ...this.settings,
-      _schemaVersion: CURRENT_SCHEMA_VERSION,
-    });
-    return this.getSettings();
+    return this.enqueue(() => this.persistSettings(readSettings(patch, this.settings)));
   }
 
   public async resetSettings(): Promise<AppSettings> {
     await this.load();
-    this.settings = { ...DEFAULT_SETTINGS };
-    await this.enqueueWrite(this.settingsPath, {
-      ...this.settings,
-      _schemaVersion: CURRENT_SCHEMA_VERSION,
-    });
-    return this.getSettings();
+    return this.enqueue(() => this.persistSettings({ ...DEFAULT_SETTINGS }));
   }
 
   public getHistory(): HistoryEntry[] {
     return [...this.history];
   }
 
-  public async addHistoryEntry(entry: HistoryEntry): Promise<HistoryEntry[]> {
+  private async changeHistory(
+    change: (entries: HistoryEntry[]) => HistoryEntry[],
+  ): Promise<HistoryEntry[]> {
     await this.load();
-    this.history = [entry, ...this.history].slice(0, MAX_HISTORY_ENTRIES);
-    await this.enqueueWrite(this.historyPath, this.history);
-    return this.getHistory();
+    return this.enqueue(async () => {
+      const next = change(this.history);
+      await this.atomicWrite(this.historyPath, next);
+      this.history = next;
+      return this.getHistory();
+    });
   }
 
-  public async deleteHistoryItem(id: string): Promise<HistoryEntry[]> {
-    await this.load();
-    this.history = this.history.filter((item) => item.id !== id);
-    await this.enqueueWrite(this.historyPath, this.history);
-    return this.getHistory();
+  public addHistoryEntry(entry: HistoryEntry) {
+    return this.changeHistory((entries) => [entry, ...entries].slice(0, MAX_HISTORY_ENTRIES));
   }
 
-  public async clearHistory(): Promise<HistoryEntry[]> {
-    await this.load();
-    this.history = [];
-    await this.enqueueWrite(this.historyPath, this.history);
-    return [];
+  public deleteHistoryItem(id: string) {
+    return this.changeHistory((entries) => entries.filter((item) => item.id !== id));
+  }
+
+  public clearHistory() {
+    return this.changeHistory(() => []);
   }
 }

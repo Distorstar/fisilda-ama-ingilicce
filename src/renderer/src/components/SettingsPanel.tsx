@@ -357,7 +357,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         role="switch"
         aria-checked={settings[key]}
         aria-label={label}
-        disabled={key === 'restoreClipboard' && !settings.autoPaste}
+        disabled={
+          (key !== 'saveHistory' && busy) || (key === 'restoreClipboard' && !settings.autoPaste)
+        }
         onClick={() => void onUpdateSettings({ [key]: !settings[key] })}
       >
         <span className="switch" />

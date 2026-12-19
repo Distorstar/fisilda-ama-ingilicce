@@ -86,3 +86,54 @@ describe('AppStore persistence, v1 -> v2 Ctrl+Alt migration, and resetSettings',
     expect(reset.restoreClipboard).toBe(false);
   });
 });
+
+it('keeps v2 language mode, privacy preferences and custom shortcuts on upgrade', async () => {
+  const dir = await makeTempDir();
+  await fs.writeFile(
+    path.join(dir, 'settings.json'),
+    JSON.stringify({
+      _schemaVersion: 2,
+      hotkey: 'Ctrl+Shift+H',
+      mode: 'same-language',
+      sameLanguageSource: 'english',
+      autoPaste: false,
+      saveHistory: false,
+    }),
+  );
+  const store = new AppStore(dir);
+  await store.load();
+  expect(store.getSettings()).toMatchObject({
+    hotkey: 'Ctrl+Shift+H',
+    mode: 'same-language',
+    sameLanguageSource: 'english',
+    autoPaste: false,
+    saveHistory: false,
+    uiLanguage: 'tr',
+    terms: [],
+  });
+  await store.updateSettings({
+    uiLanguage: 'en',
+    terms: [{ heard: 'super base', written: 'Supabase' }],
+  });
+  const reloaded = new AppStore(dir);
+  await reloaded.load();
+  expect(reloaded.getSettings()).toEqual(store.getSettings());
+  if (process.platform !== 'win32') {
+    const stat = await fs.stat(path.join(dir, 'settings.json'));
+    expect(stat.mode & 0o077).toBe(0);
+  }
+});
+
+it('does not retain failed writes and still accepts later changes', async () => {
+  const dir = await makeTempDir();
+  const store = new AppStore(dir);
+  await store.load();
+  const file = path.join(dir, 'settings.json');
+  await fs.rename(file, file + '.bak');
+  await fs.mkdir(file);
+  await expect(store.updateSettings({ saveHistory: false })).rejects.toThrow();
+  expect(store.getSettings().saveHistory).toBe(DEFAULT_SETTINGS.saveHistory);
+  await fs.rmdir(file);
+  await store.updateSettings({ autoPaste: false });
+  expect(store.getSettings().autoPaste).toBe(false);
+});

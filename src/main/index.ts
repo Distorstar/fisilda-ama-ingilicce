@@ -275,6 +275,10 @@ async function applySettingsPatch(
   patch: Partial<AppSettings>,
   options: { showModeHudToast?: boolean } = {},
 ): Promise<AppSettings> {
+  if (isRecording || isProcessing) {
+    if (options.showModeHudToast) return store.getSettings();
+    check(!patch.hotkey && !patch.modeSwitchHotkey && !patch.triggerMode);
+  }
   const updated = await store.updateSettings(patch);
   if (patch.uiLanguage) configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
   if (patch.hotkey || patch.modeSwitchHotkey || patch.triggerMode)
@@ -360,6 +364,7 @@ function registerIpcHandlers(): void {
   handle('settings:update', async (_, patch: Partial<AppSettings>) => applySettingsPatch(patch));
 
   handle('settings:reset', async () => {
+    check(!isRecording && !isProcessing);
     const updated = await store.resetSettings();
     configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
     hotkeyManager.applySettings(updated);
@@ -561,12 +566,17 @@ function registerIpcHandlers(): void {
       // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
       if (!job.studio && !mainWindow?.isFocused()) {
-        pasteOutcome = await deliverText(
-          result.finalText,
-          settings,
-          hotkeyManager.getUiohookAdapter(),
-          () => recording === job && !mainWindow?.isFocused(),
-        );
+        try {
+          pasteOutcome = await deliverText(
+            result.finalText,
+            settings,
+            hotkeyManager.getUiohookAdapter(),
+            () => recording === job && !mainWindow?.isFocused(),
+          );
+        } catch {
+          // Preserve the text in the studio if the OS clipboard is unavailable.
+          pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
+        }
       }
       if (recording !== job) return;
       lastDictationText = result.finalText;
@@ -791,6 +801,7 @@ async function bootstrap(): Promise<void> {
       void applySettingsPatch(patch, { showModeHudToast: true });
     },
     onUpdatePatch: (patch) => {
+      if (isRecording || isProcessing) return;
       void applySettingsPatch(patch);
     },
     onToggleDictation: () => {
