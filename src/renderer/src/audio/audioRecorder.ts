@@ -1,3 +1,4 @@
+import { MAX_SECONDS } from '../../../shared/types';
 const TARGET_SAMPLE_RATE = 16000;
 const BAR_COUNT = 24;
 
@@ -87,10 +88,9 @@ export class AudioRecorder {
     let acquiredStream: MediaStream;
     try {
       acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
-    } catch {
+    } catch (error) {
       if (this.isSessionStale(session)) return;
-      // Fallback to default device if exact device constraint failed
-      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      throw error;
     }
 
     if (this.isSessionStale(session)) {
@@ -123,6 +123,12 @@ export class AudioRecorder {
 
     this.sourceNode.connect(this.analyser);
 
+    let remaining = this.actualSampleRate * MAX_SECONDS;
+    const capture = (chunk: Float32Array) => {
+      if (remaining <= 0) return;
+      this.chunks.push(chunk.subarray(0, remaining));
+      remaining -= chunk.length;
+    };
     let usedWorklet = false;
     if (ctx.audioWorklet) {
       try {
@@ -134,7 +140,7 @@ export class AudioRecorder {
         this.workletNode = new AudioWorkletNode(ctx, 'fisilda-pcm-processor');
         this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
           if (!this.isSessionStale(session) && event.data instanceof Float32Array) {
-            this.chunks.push(event.data);
+            capture(event.data);
           }
         };
         this.sourceNode.connect(this.workletNode);
@@ -158,7 +164,7 @@ export class AudioRecorder {
         const input = event.inputBuffer.getChannelData(0);
         const copy = new Float32Array(input.length);
         copy.set(input);
-        this.chunks.push(copy);
+        capture(copy);
       };
       this.sourceNode.connect(this.scriptNode);
       this.scriptNode.connect(this.muteGain);

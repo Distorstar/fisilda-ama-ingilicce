@@ -122,12 +122,6 @@ export interface TrayStateSnapshot {
   lastDictationText?: string;
 }
 
-function truncatePreview(text: string, maxLen = 34): string {
-  const singleLine = text.replace(/\s+/g, ' ').trim();
-  if (singleLine.length <= maxLen) return singleLine;
-  return `${singleLine.slice(0, maxLen - 1)}…`;
-}
-
 function formatModeShort(settings: AppSettings): string {
   if (settings.mode === 'tr-to-en') return 'TR → EN';
   if (settings.sameLanguageSource === 'turkish') return 'Türkçe';
@@ -322,7 +316,7 @@ export class AppTray {
         enabled: !isProcessing,
         click: () => this.callbacks.onToggleDictation(),
       },
-      ...(isListening
+      ...(isListening || isProcessing
         ? ([
             {
               label: 'Dikteyi İptal Et (Esc)',
@@ -332,7 +326,7 @@ export class AppTray {
         : []),
       {
         label: lastDictationText
-          ? `Son Dikteyi Kopyala: "${truncatePreview(lastDictationText)}"`
+          ? 'Son Dikteyi Kopyala'
           : 'Son Dikteyi Kopyala (henüz kayıt yok)',
         enabled: Boolean(lastDictationText),
         click: () => this.callbacks.onCopyLastDictation(),

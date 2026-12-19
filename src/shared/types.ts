@@ -132,9 +132,11 @@ export interface SystemCapabilities {
   bundledModelsDir: string;
 }
 
+export const MAX_SECONDS = 300;
+
 export interface AudioSubmitPayload {
+  id: string;
   samples: Float32Array;
-  audioDurationMs: number;
   source: DictationSource;
 }
 
@@ -186,12 +188,12 @@ export interface FisildaApi {
 
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
-  reportHudError: (message: string, source: DictationSource) => Promise<void>;
+  reportHudError: (message: string, source: DictationSource, id: string) => Promise<void>;
   onHudState: (listener: (payload: HudPayload) => void) => () => void;
   onHudStartRecording: (
-    listener: (payload: { source: DictationSource; deviceId: string }) => void,
+    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
   ) => () => void;
-  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) => () => void;
+  onHudStopRecording: (listener: (payload: { source: DictationSource; id: string }) => void) => () => void;
   onHudCancelRecording: (listener: () => void) => () => void;
 
   // Studio live listeners

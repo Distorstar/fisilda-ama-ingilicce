@@ -53,13 +53,13 @@ const api: FisildaApi = {
   ) => ipcRenderer.invoke('cleanup:test', { text, mode, useLlm, spokenLanguage }),
 
   submitAudio: (payload: AudioSubmitPayload) => ipcRenderer.invoke('dictation:submit-audio', payload),
-  reportHudError: (message: string, source: DictationSource) =>
-    ipcRenderer.invoke('hud:report-error', { message, source }),
+  reportHudError: (message, source, id) =>
+    ipcRenderer.invoke('hud:report-error', { message, source, id }),
 
   onHudState: (listener: (payload: HudPayload) => void) => subscribe('hud:state', listener),
-  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string }) => void) =>
+  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void) =>
     subscribe('hud:start-recording', listener),
-  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) =>
+  onHudStopRecording: (listener: (payload: { source: DictationSource; id: string }) => void) =>
     subscribe('hud:stop-recording', listener),
   onHudCancelRecording: (listener: () => void) => {
     const handler = () => listener();

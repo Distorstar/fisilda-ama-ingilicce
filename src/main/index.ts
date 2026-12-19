@@ -1,3 +1,4 @@
+import { audioSamples, Dictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { app, BrowserWindow, clipboard, ipcMain, session } from 'electron';
 import type { HotkeyAction } from '../shared/hotkeys';
 import {
   DEFAULT_SETTINGS,
+  MAX_SECONDS,
   type AppSettings,
   type AppTabId,
   type AudioSubmitPayload,
@@ -41,6 +43,8 @@ let hotkeyManager: HotkeyManager;
 let appTray: AppTray;
 
 let currentSource: DictationSource = 'hotkey';
+let recording: Dictation | null = null;
+let limitTimer: ReturnType<typeof setTimeout> | undefined;
 let isRecording = false;
 let isLocked = false;
 let isProcessing = false;
@@ -77,7 +81,7 @@ function refreshTray(settings = store.getSettings()): void {
 }
 
 function emitHudState(patch: Partial<HudPayload> & Pick<HudPayload, 'phase'>): void {
-  const settings = store.getSettings();
+  const settings = recording?.settings ?? store.getSettings();
   const payload: HudPayload = {
     mode: settings.mode,
     sameLanguageSource: settings.sameLanguageSource,
@@ -131,10 +135,18 @@ function startRecording(
   syncExternalHotkeyState = false,
 ): void {
   if (isRecording || isProcessing) return;
+  if (modelBusy || !hudWindow || hudWindow.isDestroyed() || hudWindow.webContents.isLoading()) {
+    hotkeyManager.forceIdle();
+    emitHudState({ phase: 'error', message: 'Biraz bekleyin / Please wait' });
+    return;
+  }
   clearHudTimer();
 
   const settings = store.getSettings();
   currentSource = source;
+  recording = new Dictation(crypto.randomUUID(), source, settings,
+    source === 'studio-test' || Boolean(mainWindow?.isFocused()));
+  limitTimer = setTimeout(() => stopRecording(), MAX_SECONDS * 1000);
   isRecording = true;
   isLocked = locked;
 
@@ -147,30 +159,37 @@ function startRecording(
   }
 
   emitHudState({ phase: 'listening', locked, source });
-  sendToHud('hud:start-recording', { source, deviceId: settings.microphoneDeviceId });
+  sendToHud('hud:start-recording', { id: recording.id, source, deviceId: settings.microphoneDeviceId });
   refreshTray(settings);
 }
 
 function stopRecording(source?: DictationSource): void {
-  if (!isRecording) return;
-  const activeSource = source ?? currentSource;
+  if (!isRecording || !recording || (source && source !== recording.source)) return;
+  clearTimeout(limitTimer);
+  const activeSource = recording.source;
   isRecording = false;
   isLocked = false;
   isProcessing = true;
   hotkeyManager.setBusy(true);
 
   emitHudState({ phase: 'processing', source: activeSource, message: 'Çevrimdışı çözümleniyor…' });
-  sendToHud('hud:stop-recording', { source: activeSource });
+  sendToHud('hud:stop-recording', { source: activeSource, id: recording.id });
   refreshTray();
 }
 
-function cancelRecording(): void {
-  clearHudTimer();
+function releaseRecording(): void {
+  clearTimeout(limitTimer);
+  recording = null;
   isRecording = false;
   isLocked = false;
   isProcessing = false;
   hotkeyManager.setBusy(false);
   hotkeyManager.forceIdle();
+}
+
+function cancelRecording(): void {
+  clearHudTimer();
+  releaseRecording();
   sendToHud('hud:cancel-recording');
   emitHudState({ phase: 'idle' });
   if (hudWindow) hideHud(hudWindow);
@@ -216,11 +235,7 @@ async function applySettingsPatch(
   sendToMain('settings:changed', updated);
 
   if (isRecording) {
-    emitHudState({
-      phase: 'listening',
-      mode: updated.mode,
-      sameLanguageSource: updated.sameLanguageSource,
-    });
+    emitHudState({ phase: 'listening' });
   } else if (options.showModeHudToast && !isProcessing && hudWindow && !hudWindow.isDestroyed()) {
     const modeToast =
       updated.mode === 'tr-to-en'
@@ -365,7 +380,6 @@ function registerIpcHandlers(): void {
   });
 
   handle('dictation:stop-studio', () => {
-    hotkeyManager.forceIdle();
     stopRecording('studio-test');
   });
 
@@ -401,12 +415,10 @@ function registerIpcHandlers(): void {
     },
   );
 
-  handle('hud:report-error', (_, payload: { message: string; source: DictationSource }) => {
-    isRecording = false;
-    isLocked = false;
-    isProcessing = false;
-    hotkeyManager.setBusy(false);
-    hotkeyManager.forceIdle();
+  handle('hud:report-error', (_, payload: { message: string; source: DictationSource; id: string }) => {
+    if (!recording?.matches(payload)) return;
+    check(boundedText(payload.message, 512));
+    releaseRecording();
     refreshTray();
     emitHudState({ phase: 'error', source: payload.source, message: payload.message });
     sendToMain('dictation:result', {
@@ -424,28 +436,13 @@ function registerIpcHandlers(): void {
   });
 
   handle('dictation:submit-audio', async (_, payload: AudioSubmitPayload) => {
-    const settings = store.getSettings();
+    const job = recording;
+    if (!isProcessing || !job?.accept(payload)) return;
+    const settings = job.settings;
     try {
-      const rawSamples = payload.samples as unknown;
-      let pcm: Float32Array;
-      if (rawSamples instanceof Float32Array) {
-        pcm = rawSamples;
-      } else if (ArrayBuffer.isView(rawSamples)) {
-        pcm = new Float32Array(
-          rawSamples.buffer,
-          rawSamples.byteOffset,
-          Math.floor(rawSamples.byteLength / 4),
-        );
-      } else if (rawSamples instanceof ArrayBuffer) {
-        pcm = new Float32Array(rawSamples);
-      } else {
-        pcm = new Float32Array(0);
-      }
-
+      const pcm = audioSamples(payload.samples);
       const result = await mlService.transcribeAndClean(pcm, settings);
-      isProcessing = false;
-      hotkeyManager.setBusy(false);
-      hotkeyManager.forceIdle();
+      if (recording !== job) return;
 
       if (result.empty || !result.finalText.trim()) {
         refreshTray();
@@ -469,25 +466,16 @@ function registerIpcHandlers(): void {
         return;
       }
 
-      lastDictationText = result.finalText;
-
-      const studioFocused = Boolean(
-        mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
-      );
-
+      // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
-      if (payload.source === 'hotkey' && !studioFocused) {
-        pasteOutcome = await deliverText(
-          result.finalText,
-          settings,
-          hotkeyManager.getUiohookAdapter(),
-        );
-      } else {
-        await clipboard.writeText(result.finalText);
+      if (!job.studio && !mainWindow?.isFocused()) {
+        pasteOutcome = await deliverText(result.finalText, settings, hotkeyManager.getUiohookAdapter(),
+          () => recording === job && !mainWindow?.isFocused());
       }
-
+      if (recording !== job) return;
+      lastDictationText = result.finalText;
       let savedEntry: HistoryEntry | undefined;
-      if (settings.saveHistory) {
+      if (settings.saveHistory && store.getSettings().saveHistory) {
         const entry: HistoryEntry = {
           id: crypto.randomUUID(),
           createdAt: new Date().toISOString(),
@@ -500,7 +488,7 @@ function registerIpcHandlers(): void {
           whisperModel: settings.whisperModel,
           cleanupLlmModel: result.usedLlm ? settings.cleanupLlmModel : undefined,
           durationMs: result.durationMs,
-          audioDurationMs: payload.audioDurationMs,
+          audioDurationMs: Math.round(pcm.length / 16),
           pasted: pasteOutcome.pasted,
           pasteMethod: pasteOutcome.method,
           source: payload.source,
@@ -508,6 +496,7 @@ function registerIpcHandlers(): void {
         const updatedHistory = await store.addHistoryEntry(entry);
         savedEntry = entry;
         sendToMain('history:changed', updatedHistory);
+        if (recording !== job) return;
       }
 
       refreshTray();
@@ -543,10 +532,7 @@ function registerIpcHandlers(): void {
 
       scheduleHudHide(1600);
     } catch (error) {
-      isProcessing = false;
-      hotkeyManager.setBusy(false);
-      hotkeyManager.forceIdle();
-      refreshTray();
+      if (recording !== job) return;
       const message = error instanceof Error ? error.message : String(error);
       emitHudState({
         phase: 'error',
@@ -565,6 +551,11 @@ function registerIpcHandlers(): void {
         emptyReason: message,
       } satisfies DictationCompletedEvent);
       scheduleHudHide(3000);
+    } finally {
+      if (recording === job) {
+        releaseRecording();
+        refreshTray();
+      }
     }
   });
 }
@@ -700,6 +691,11 @@ async function bootstrap(): Promise<void> {
   mainWindow = createMainWindow(createAppIconImage(false));
   wireMainWindowEvents(mainWindow);
   hudWindow = createHudWindow();
+  hudWindow.webContents.on('render-process-gone', () => {
+    if (isQuitting) return;
+    cancelRecording();
+    hudWindow?.reload();
+  });
 
   if (!IS_SMOKE_TEST) {
     appTray.init({

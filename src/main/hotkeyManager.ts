@@ -368,6 +368,11 @@ export class HotkeyManager extends EventEmitter {
 
     if (this.capturing) return;
 
+    if (this.busy && e.keycode === KEY_CODES.Escape) {
+      this.emit('action', { type: 'cancel' } satisfies HotkeyAction);
+      return;
+    }
+
     // Fallback uIOhook mode-switch if globalShortcut couldn't grab modeSwitchHotkey
     if (this.matchesModeSwitchInUiohook(e)) {
       this.handleModeSwitchTrigger();

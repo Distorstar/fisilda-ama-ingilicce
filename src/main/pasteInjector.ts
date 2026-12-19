@@ -31,6 +31,7 @@ async function waitForModifierRelease(adapter: UiohookAdapter, maxWaitMs = 280):
 
 async function runFallbackPaste(
   displayServer: 'x11' | 'wayland' | 'native',
+  safeToPaste: () => Promise<boolean>,
 ): Promise<{ pasted: boolean; method: string }> {
   if (process.platform === 'darwin') {
     try {
@@ -71,13 +72,13 @@ async function runFallbackPaste(
       await execFileAsync('wtype', ['-M', 'ctrl', '-k', 'v', '-m', 'ctrl'], { timeout: 2000 });
       return { pasted: true, method: 'wtype' };
     } catch {
-      // continue to ydotool
+      if (!await safeToPaste()) return { pasted: false, method: 'studio-scratchpad' };
     }
     try {
       await execFileAsync('ydotool', ['key', '29:1', '47:1', '47:0', '29:0'], { timeout: 2000 });
       return { pasted: true, method: 'ydotool' };
     } catch {
-      // continue to xdotool for XWayland apps
+      if (!await safeToPaste()) return { pasted: false, method: 'studio-scratchpad' };
     }
   }
 
@@ -93,9 +94,13 @@ export async function deliverText(
   text: string,
   settings: AppSettings,
   uiohookAdapter: UiohookAdapter,
+  active = () => true,
 ): Promise<{ pasted: boolean; method: string }> {
   const previousClipboard = settings.restoreClipboard ? await clipboard.readText() : '';
+  const fallback = { pasted: false, method: 'studio-scratchpad' };
+  if (!active()) return fallback;
   await clipboard.writeText(text);
+  const safeToPaste = async () => (await clipboard.readText()) === text && active();
 
   if (!settings.autoPaste) {
     return { pasted: false, method: 'clipboard-only' };
@@ -105,13 +110,17 @@ export async function deliverText(
   // so Ctrl+V is never accidentally delivered as Ctrl+Alt+V.
   await waitForModifierRelease(uiohookAdapter);
 
+  if (!await safeToPaste()) return fallback;
+  if (uiohookAdapter.hasConflictingModifiersHeld?.()) {
+    return { pasted: false, method: 'clipboard-only' };
+  }
   const displayServer = detectDisplayServer();
   let result: { pasted: boolean; method: string } = { pasted: false, method: 'clipboard-only' };
 
   // On Wayland, prefer native Wayland input injectors before XTest-based uIOhook
   if (process.platform === 'linux' && displayServer === 'wayland') {
-    result = await runFallbackPaste('wayland');
-    if (!result.pasted && uiohookAdapter.active) {
+    result = await runFallbackPaste('wayland', safeToPaste);
+    if (!result.pasted && uiohookAdapter.active && await safeToPaste()) {
       try {
         uiohookAdapter.keyTap(KEY_CODES.V, [KEY_CODES.Ctrl]);
         result = { pasted: true, method: 'uiohook-xwayland' };
@@ -125,15 +134,15 @@ export async function deliverText(
       uiohookAdapter.keyTap(KEY_CODES.V, [modifier]);
       result = { pasted: true, method: 'uiohook' };
     } catch {
-      result = await runFallbackPaste(displayServer);
+      result = await runFallbackPaste(displayServer, safeToPaste);
     }
   } else {
-    result = await runFallbackPaste(displayServer);
+    result = await runFallbackPaste(displayServer, safeToPaste);
   }
 
   if (settings.restoreClipboard && result.pasted) {
     await delay(350);
-    await clipboard.writeText(previousClipboard);
+    if ((await clipboard.readText()) === text) await clipboard.writeText(previousClipboard);
   }
 
   return result;

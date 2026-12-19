@@ -32,7 +32,7 @@ export const HudApp: React.FC = () => {
   };
 
   useEffect(() => {
-    recorderRef.current = new AudioRecorder();
+
 
     const unsubState = window.fisilda.onHudState((payload) => {
       setHudState(payload);
@@ -41,7 +41,9 @@ export const HudApp: React.FC = () => {
       }
     });
 
-    const unsubStart = window.fisilda.onHudStartRecording(async ({ source, deviceId }) => {
+    const unsubStart = window.fisilda.onHudStartRecording(async ({ source, deviceId, id }) => {
+      const recorder = new AudioRecorder();
+      recorderRef.current = recorder;
       setElapsedSec(0);
       setBars(INITIAL_BARS);
       stopTimer();
@@ -51,18 +53,20 @@ export const HudApp: React.FC = () => {
       }, 250);
 
       try {
-        await recorderRef.current?.start(deviceId, (nextBars) => {
+        await recorder.start(deviceId, (nextBars) => {
           setBars(nextBars);
         });
       } catch (err) {
+        await recorder.cancel();
+        if (recorderRef.current !== recorder) return;
         stopTimer();
         const message =
           err instanceof Error ? err.message : 'Mikrofon izni reddedildi veya cihaz kullanılamıyor';
-        await window.fisilda.reportHudError(message, source);
+        await window.fisilda.reportHudError(message, source, id);
       }
     });
 
-    const unsubStop = window.fisilda.onHudStopRecording(async ({ source }) => {
+    const unsubStop = window.fisilda.onHudStopRecording(async ({ source, id }) => {
       stopTimer();
       setBars(INITIAL_BARS);
       try {
@@ -70,12 +74,12 @@ export const HudApp: React.FC = () => {
         if (!recorded) return;
         await window.fisilda.submitAudio({
           samples: recorded.samples,
-          audioDurationMs: recorded.durationMs,
+          id,
           source,
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Ses kaydı işlenemedi';
-        await window.fisilda.reportHudError(message, source);
+        await window.fisilda.reportHudError(message, source, id);
       }
     });
 
