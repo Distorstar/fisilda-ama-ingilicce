@@ -7,7 +7,7 @@ const pathTxt = path.join(electronDir, 'path.txt');
 const installScript = path.join(electronDir, 'install.js');
 
 if (fs.existsSync(installScript) && !fs.existsSync(pathTxt)) {
-  console.log('[fisilda] Electron binary missing — running electron/install.js...');
+  console.log('[Sözyaz] Electron binary missing — running electron/install.js...');
   const res = spawnSync(process.execPath, [installScript], { stdio: 'inherit' });
   if (res.status !== 0) {
     process.exit(res.status ?? 1);

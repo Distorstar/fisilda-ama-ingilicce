@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { textFor, modeLabel, applyTerms } from '../shared/text';
 import { audioSamples, Dictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
@@ -38,6 +39,17 @@ import {
   rendererUrl,
 } from './windows';
 
+// Keep the old profile in place on upgrades. Copying it would duplicate
+// transcripts and potentially gigabytes of local model weights.
+const legacyProfile = path.join(app.getPath('appData'), 'Fisilda');
+if (
+  app.isPackaged &&
+  existsSync(legacyProfile) &&
+  !existsSync(path.join(app.getPath('userData'), 'settings.json'))
+) {
+  app.setPath('userData', legacyProfile);
+}
+app.setName('Sözyaz');
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 
 let mainWindow: BrowserWindow | null = null;
@@ -702,6 +714,17 @@ async function runSmokeTest(): Promise<void> {
     });
 
     await Promise.all([loadMain, loadHud, mlService.ping()]);
+    // Exercise the sandboxed preload and real IPC, including role separation.
+    if (!mainWindow || !hudWindow) throw new Error('Missing window');
+    const [studioReady, hudReady] = await Promise.all([
+      mainWindow.webContents.executeJavaScript(
+        '(async () => { const api = window.sozyaz; return !api.submitAudio && !!(await api.getSettings()).uiLanguage })()',
+      ),
+      hudWindow.webContents.executeJavaScript(
+        "typeof window.sozyaz?.submitAudio === 'function' && !window.sozyaz.getHistory && !window.sozyaz.updateSettings",
+      ),
+    ]);
+    if (!studioReady || !hudReady) throw new Error('Invalid preload surface');
     const models = await mlService.listModels(store.getSettings());
     const activeWhisper = models.find((m) => m.id === store.getSettings().whisperModel);
     if (activeWhisper?.downloaded && activeWhisper.bundled) {
