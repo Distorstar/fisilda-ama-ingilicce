@@ -1,3 +1,4 @@
+declare const location: { pathname: string };
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
@@ -79,4 +80,9 @@ const api: FisildaApi = {
   onNavigateTab: (listener: (tab: AppTabId) => void) => subscribe('app:navigate-tab', listener),
 };
 
-contextBridge.exposeInMainWorld('fisilda', api);
+const { submitAudio, reportHudError, onHudStartRecording, onHudStopRecording, onHudCancelRecording,
+  onHudState, stopDictation, cancelDictation, ...studio } = api;
+const common = { onHudState, stopDictation, cancelDictation };
+const hud = { submitAudio, reportHudError, onHudStartRecording, onHudStopRecording, onHudCancelRecording };
+contextBridge.exposeInMainWorld('fisilda', location.pathname.endsWith('/hud.html')
+  ? { ...common, ...hud } : { ...common, ...studio });

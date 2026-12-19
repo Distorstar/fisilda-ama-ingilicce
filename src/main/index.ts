@@ -1,3 +1,4 @@
+import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ipcMain, session } from 'electron';
@@ -26,7 +27,7 @@ import {
   createAppIconImage,
   type TrayCallbacks,
 } from './tray';
-import { createHudWindow, createMainWindow, hideHud, positionAndShowHud } from './windows';
+import { createHudWindow, createMainWindow, hideHud, positionAndShowHud, rendererUrl } from './windows';
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 
@@ -251,14 +252,39 @@ function buildCapabilitiesPayload() {
   });
 }
 
-function registerIpcHandlers(): void {
-  ipcMain.handle('settings:get', () => store.getSettings());
+function trustedPage(sender: Electron.WebContents | null, url: string | undefined, hud: boolean): boolean {
+  const win = hud ? hudWindow : mainWindow;
+  return !!win && !win.isDestroyed() && !!sender && !sender.isDestroyed() &&
+    sender === win.webContents && url === rendererUrl(hud) && sender.getURL() === url;
+}
 
-  ipcMain.handle('settings:update', async (_, patch: Partial<AppSettings>) =>
+function handle(channel: string, callback: Parameters<typeof ipcMain.handle>[1]) {
+  ipcMain.handle(channel, (event, ...args) => {
+    const hudOnly = channel === 'dictation:submit-audio' || channel === 'hud:report-error';
+    const both = channel === 'dictation:stop' || channel === 'dictation:cancel';
+    const frame = event.senderFrame;
+    check(frame && frame === event.sender.mainFrame && (
+      trustedPage(event.sender, frame.url, hudOnly) || (both && trustedPage(event.sender, frame.url, true))
+    ));
+    return callback(event, ...args);
+  });
+}
+
+let modelBusy = false;
+async function changeModel<T>(id: ModelId, task: () => Promise<T>): Promise<T> {
+  check(knownModel(id) && !modelBusy && !isRecording && !isProcessing);
+  modelBusy = true;
+  try { return await task(); } finally { modelBusy = false; }
+}
+
+function registerIpcHandlers(): void {
+  handle('settings:get', () => store.getSettings());
+
+  handle('settings:update', async (_, patch: Partial<AppSettings>) =>
     applySettingsPatch(patch),
   );
 
-  ipcMain.handle('settings:reset', async () => {
+  handle('settings:reset', async () => {
     const updated = await store.resetSettings();
     hotkeyManager.applySettings(updated);
     refreshTray(updated);
@@ -266,14 +292,14 @@ function registerIpcHandlers(): void {
     return updated;
   });
 
-  ipcMain.handle('models:list', () => mlService.listModels(store.getSettings()));
+  handle('models:list', () => mlService.listModels(store.getSettings()));
 
-  ipcMain.handle('models:download', async (_, modelId: ModelId) => {
+  handle('models:download', (_, modelId: ModelId) => changeModel(modelId, async () => {
     await mlService.downloadModel(modelId);
     return mlService.listModels(store.getSettings());
-  });
+  }));
 
-  ipcMain.handle('models:delete', async (_, modelId: ModelId) => {
+  handle('models:delete', (_, modelId: ModelId) => changeModel(modelId, async () => {
     if (isProcessing) {
       throw new Error('Model silmeden önce mevcut çözümlemenin tamamlanmasını bekleyin.');
     }
@@ -295,11 +321,12 @@ function registerIpcHandlers(): void {
     }
 
     return modelsAfter;
-  });
+  }));
 
-  ipcMain.handle('history:get', () => store.getHistory());
+  handle('history:get', () => store.getHistory());
 
-  ipcMain.handle('history:delete', async (_, id: string) => {
+  handle('history:delete', async (_, id: string) => {
+    check(boundedText(id, 128));
     const entries = await store.deleteHistoryItem(id);
     lastDictationText = entries[0]?.finalText;
     refreshTray();
@@ -307,7 +334,7 @@ function registerIpcHandlers(): void {
     return entries;
   });
 
-  ipcMain.handle('history:clear', async () => {
+  handle('history:clear', async () => {
     const entries = await store.clearHistory();
     lastDictationText = undefined;
     refreshTray();
@@ -315,40 +342,43 @@ function registerIpcHandlers(): void {
     return entries;
   });
 
-  ipcMain.handle('system:capabilities', () => buildCapabilitiesPayload());
+  handle('system:capabilities', () => buildCapabilitiesPayload());
 
-  ipcMain.handle('system:request-permission', async (_, kind: 'microphone' | 'accessibility') => {
+  handle('system:request-permission', async (_, kind: 'microphone' | 'accessibility') => {
+    check(kind === 'microphone' || kind === 'accessibility');
     await requestOsPermission(kind);
     return buildCapabilitiesPayload();
   });
 
-  ipcMain.handle('hotkeys:capture-mode', (_, capturing: boolean) => {
+  handle('hotkeys:capture-mode', (_, capturing: boolean) => {
+    check(typeof capturing === 'boolean');
     hotkeyManager.setCaptureMode(capturing);
   });
 
-  ipcMain.handle('clipboard:write', async (_, text: string) => {
+  handle('clipboard:write', async (_, text: string) => {
+    check(boundedText(text, 1000000));
     await clipboard.writeText(text);
   });
 
-  ipcMain.handle('dictation:start-studio', () => {
+  handle('dictation:start-studio', () => {
     startRecording('studio-test', true, true);
   });
 
-  ipcMain.handle('dictation:stop-studio', () => {
+  handle('dictation:stop-studio', () => {
     hotkeyManager.forceIdle();
     stopRecording('studio-test');
   });
 
-  ipcMain.handle('dictation:stop', () => {
+  handle('dictation:stop', () => {
     hotkeyManager.forceIdle();
     stopRecording();
   });
 
-  ipcMain.handle('dictation:cancel', () => {
+  handle('dictation:cancel', () => {
     cancelRecording();
   });
 
-  ipcMain.handle(
+  handle(
     'cleanup:test',
     async (
       _,
@@ -359,6 +389,7 @@ function registerIpcHandlers(): void {
         spokenLanguage?: SpokenLanguage;
       },
     ) => {
+      checkPreview(payload);
       const settings = store.getSettings();
       return mlService.testSmartCleanup(
         payload.text,
@@ -370,7 +401,7 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle('hud:report-error', (_, payload: { message: string; source: DictationSource }) => {
+  handle('hud:report-error', (_, payload: { message: string; source: DictationSource }) => {
     isRecording = false;
     isLocked = false;
     isProcessing = false;
@@ -392,7 +423,7 @@ function registerIpcHandlers(): void {
     scheduleHudHide(2800);
   });
 
-  ipcMain.handle('dictation:submit-audio', async (_, payload: AudioSubmitPayload) => {
+  handle('dictation:submit-audio', async (_, payload: AudioSubmitPayload) => {
     const settings = store.getSettings();
     try {
       const rawSamples = payload.samples as unknown;
@@ -539,19 +570,16 @@ function registerIpcHandlers(): void {
 }
 
 function configureMediaPermissions(): void {
-  session.defaultSession.setPermissionCheckHandler((_, permission) => {
-    if (permission === 'media') {
-      return true;
-    }
-    return false;
-  });
-
-  session.defaultSession.setPermissionRequestHandler((_, permission, callback) => {
-    if (permission === 'media') {
-      callback(true);
-      return;
-    }
-    callback(false);
+  // The studio tests the microphone. Only the HUD records dictations.
+  const trusted = (sender: Electron.WebContents | null, url?: string) =>
+    trustedPage(sender, url, false) || trustedPage(sender, url, true);
+  session.defaultSession.setPermissionCheckHandler((sender, permission, _origin, details) =>
+    permission === 'media' && details.isMainFrame && details.mediaType === 'audio' &&
+    trusted(sender, details.requestingUrl),
+  );
+  session.defaultSession.setPermissionRequestHandler((sender, permission, callback, details) => {
+    callback(permission === 'media' && details.isMainFrame && trusted(sender, details.requestingUrl) &&
+      'mediaTypes' in details && details.mediaTypes?.length === 1 && details.mediaTypes[0] === 'audio');
   });
 }
 

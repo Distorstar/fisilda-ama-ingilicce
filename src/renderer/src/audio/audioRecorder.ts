@@ -1,21 +1,6 @@
 const TARGET_SAMPLE_RATE = 16000;
 const BAR_COUNT = 24;
 
-const WORKLET_PROCESSOR_CODE = `
-class PcmCaptureProcessor extends AudioWorkletProcessor {
-  process(inputs) {
-    const input = inputs[0];
-    if (input && input[0] && input[0].length > 0) {
-      const copy = new Float32Array(input[0].length);
-      copy.set(input[0]);
-      this.port.postMessage(copy, [copy.buffer]);
-    }
-    return true;
-  }
-}
-registerProcessor('fisilda-pcm-processor', PcmCaptureProcessor);
-`;
-
 export interface RecordedAudio {
   samples: Float32Array;
   durationMs: number;
@@ -140,10 +125,8 @@ export class AudioRecorder {
 
     let usedWorklet = false;
     if (ctx.audioWorklet) {
-      const blob = new Blob([WORKLET_PROCESSOR_CODE], { type: 'application/javascript' });
-      const workletUrl = URL.createObjectURL(blob);
       try {
-        await ctx.audioWorklet.addModule(workletUrl);
+        await ctx.audioWorklet.addModule(new URL('./capture.js', import.meta.url).href);
         if (this.isSessionStale(session)) {
           await this.cleanupNodes();
           return;
@@ -160,8 +143,6 @@ export class AudioRecorder {
         usedWorklet = true;
       } catch {
         usedWorklet = false;
-      } finally {
-        URL.revokeObjectURL(workletUrl);
       }
     }
 

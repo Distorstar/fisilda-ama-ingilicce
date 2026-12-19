@@ -1,0 +1,70 @@
+import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
+import { MODEL_SPECS } from '../shared/models';
+import { DEFAULT_SETTINGS, type AppSettings, type HistoryEntry, type ModelId } from '../shared/types';
+
+export function check(condition: unknown): asserts condition {
+  if (!condition) throw new Error('Geçersiz istek / Invalid request');
+}
+
+export function boundedText(value: unknown, limit: number): value is string {
+  return typeof value === 'string' && value.length <= limit && !value.includes('\0');
+}
+
+export function knownModel(value: unknown, kind?: 'llm' | 'whisper'): value is ModelId {
+  return MODEL_SPECS.some(spec => spec.id === value && (!kind || spec.kind === kind));
+}
+
+function shortcut(value: unknown, allowChord: boolean): boolean {
+  if (!boundedText(value, 80)) return false;
+  const parsed = parseAccelerator(value, process.platform);
+  return !!parsed && (parsed.isModifierOnly ? allowChord :
+    parsed.modifiers.size > 0 || /^F([1-9]|1[0-2])$/.test(parsed.keyName ?? ''));
+}
+
+const bool = (v: unknown) => typeof v === 'boolean';
+const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  mode: v => v === 'tr-to-en' || v === 'same-language',
+  sameLanguageSource: v => v === 'turkish' || v === 'english' || v === 'auto',
+  cleanupTier: v => v === 'rules-only' || v === 'rules-and-llm' || v === 'off',
+  triggerMode: v => v === 'hybrid' || v === 'hold' || v === 'toggle',
+  whisperModel: v => knownModel(v, 'whisper'),
+  cleanupLlmModel: v => knownModel(v, 'llm'),
+  hotkey: v => shortcut(v, true),
+  modeSwitchHotkey: v => shortcut(v, false),
+  microphoneDeviceId: v => boundedText(v, 512) && v.length > 0,
+  autoPaste: bool,
+  restoreClipboard: bool,
+  saveHistory: bool,
+};
+
+export function readSettings(input: unknown, base: AppSettings = DEFAULT_SETTINGS, strict = true): AppSettings {
+  check(input && typeof input === 'object' && !Array.isArray(input));
+  const result = { ...base };
+  for (const [key, value] of Object.entries(input)) {
+    const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
+    if (strict) check(valid);
+    if (valid) Object.assign(result, { [key]: value });
+  }
+  if (acceleratorsConflict(result.hotkey, result.modeSwitchHotkey, process.platform)) {
+    check(!strict);
+    result.hotkey = DEFAULT_SETTINGS.hotkey;
+    result.modeSwitchHotkey = DEFAULT_SETTINGS.modeSwitchHotkey;
+  }
+  return result;
+}
+
+export function validHistory(item: Partial<HistoryEntry> | null): item is HistoryEntry {
+  return !!item && boundedText(item.id, 128) && !!item.id &&
+    boundedText(item.createdAt, 64) && Number.isFinite(Date.parse(item.createdAt)) &&
+    validators.mode(item.mode) && validators.sameLanguageSource(item.spokenLanguage) &&
+    boundedText(item.finalText, 100000) && boundedText(item.rawWhisperText, 100000) &&
+    boundedText(item.stage1Text, 100000) && boundedText(item.pasteMethod, 128) &&
+    Number.isFinite(item.durationMs) && Number.isFinite(item.audioDurationMs) &&
+    bool(item.pasted) && bool(item.usedLlm);
+}
+
+export function checkPreview(payload: {text: unknown; mode: unknown; spokenLanguage?: unknown; useLlm: unknown}) {
+  check(payload && boundedText(payload.text, 4000) && validators.mode(payload.mode) &&
+    (payload.spokenLanguage === undefined || validators.sameLanguageSource(payload.spokenLanguage)) &&
+    bool(payload.useLlm));
+}

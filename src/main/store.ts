@@ -1,3 +1,4 @@
+import { readSettings, validHistory } from './validation';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_SETTINGS, type AppSettings, type HistoryEntry } from '../shared/types';
@@ -37,7 +38,7 @@ export class AppStore {
       const version = parsed._schemaVersion ?? 1;
       const { _schemaVersion: _ignored, ...cleanSettings } = parsed;
 
-      let merged: AppSettings = { ...DEFAULT_SETTINGS, ...cleanSettings };
+      let merged = readSettings(cleanSettings, DEFAULT_SETTINGS, false);
       let needsMigrationWrite = false;
 
       if (version < CURRENT_SCHEMA_VERSION) {
@@ -68,7 +69,7 @@ export class AppStore {
     try {
       const rawHist = await fs.readFile(this.historyPath, 'utf-8');
       const parsedHist = JSON.parse(rawHist) as HistoryEntry[];
-      this.history = Array.isArray(parsedHist) ? parsedHist.slice(0, MAX_HISTORY_ENTRIES) : [];
+      this.history = Array.isArray(parsedHist) ? parsedHist.filter(validHistory).slice(0, MAX_HISTORY_ENTRIES) : [];
     } catch {
       this.history = [];
     }
@@ -92,8 +93,12 @@ export class AppStore {
     const seq = ++this.writeSeq;
     const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}-${seq}`;
     await fs.mkdir(path.dirname(targetPath), { recursive: true });
-    await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf-8');
-    await fs.rename(tmpPath, targetPath);
+    try {
+      await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+      await fs.rename(tmpPath, targetPath);
+    } finally {
+      await fs.rm(tmpPath, { force: true }).catch(() => undefined);
+    }
   }
 
   public getSettings(): AppSettings {
@@ -102,7 +107,7 @@ export class AppStore {
 
   public async updateSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
     await this.load();
-    this.settings = { ...this.settings, ...patch };
+    this.settings = readSettings(patch, this.settings);
     await this.enqueueWrite(this.settingsPath, {
       ...this.settings,
       _schemaVersion: CURRENT_SCHEMA_VERSION,
