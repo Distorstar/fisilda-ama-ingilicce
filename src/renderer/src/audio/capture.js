@@ -9,4 +9,4 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('fisilda-pcm-processor', PcmCaptureProcessor);
+registerProcessor('sozyaz-pcm-processor', PcmCaptureProcessor);

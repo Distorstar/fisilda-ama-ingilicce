@@ -137,7 +137,7 @@ export class AudioRecorder {
           await this.cleanupNodes();
           return;
         }
-        this.workletNode = new AudioWorkletNode(ctx, 'fisilda-pcm-processor');
+        this.workletNode = new AudioWorkletNode(ctx, 'sozyaz-pcm-processor');
         this.workletNode.port.onmessage = (event: MessageEvent<Float32Array>) => {
           if (!this.isSessionStale(session) && event.data instanceof Float32Array) {
             capture(event.data);

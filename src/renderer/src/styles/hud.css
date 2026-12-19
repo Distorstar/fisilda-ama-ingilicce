@@ -14,7 +14,13 @@ body,
   background: transparent;
   overflow: hidden;
   user-select: none;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-family:
+    'Inter',
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
 }
 
 .hud-shell {
@@ -30,7 +36,7 @@ body,
   width: 400px;
   height: 62px;
   border-radius: 999px;
-  background: rgba(22, 22, 20, 0.95);
+  background: rgba(22, 26, 32, 0.95);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow:
     0 14px 34px rgba(0, 0, 0, 0.55),
@@ -41,7 +47,10 @@ body,
   padding: 0 12px 0 13px;
   gap: 10px;
   color: #f4f3ed;
-  transition: border-color 160ms ease, opacity 160ms ease, transform 160ms ease;
+  transition:
+    border-color 160ms ease,
+    opacity 160ms ease,
+    transform 160ms ease;
 }
 
 .hud-pill.phase-idle {
@@ -50,7 +59,7 @@ body,
 }
 
 .hud-pill.phase-listening {
-  border-color: rgba(224, 90, 58, 0.48);
+  border-color: rgba(130, 234, 208, 0.48);
 }
 
 .hud-pill.phase-processing {
@@ -62,7 +71,7 @@ body,
 }
 
 .hud-pill.phase-error {
-  border-color: rgba(224, 90, 58, 0.65);
+  border-color: rgba(130, 234, 208, 0.65);
 }
 
 .hud-mode-badge {
@@ -76,15 +85,15 @@ body,
   letter-spacing: 0.04em;
   text-transform: uppercase;
   flex-shrink: 0;
-  background: #252522;
+  background: #202a32;
   color: #e2dfd5;
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .hud-mode-badge.tr-to-en {
-  background: rgba(224, 90, 58, 0.16);
-  color: #f7b09d;
-  border-color: rgba(224, 90, 58, 0.32);
+  background: rgba(130, 234, 208, 0.16);
+  color: #82ead0;
+  border-color: rgba(130, 234, 208, 0.32);
 }
 
 .hud-dot {
@@ -95,7 +104,7 @@ body,
 }
 
 .hud-dot.recording {
-  background: #e05a3a;
+  background: #ff979d;
   animation: hud-pulse 1.05s ease-in-out infinite;
 }
 
@@ -157,7 +166,7 @@ body,
 .hud-bar {
   width: 3px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #f28368 0%, #e05a3a 100%);
+  background: linear-gradient(180deg, #a4f2df 0%, #55c7ad 100%);
   transition: height 55ms linear;
   min-height: 4px;
 }
@@ -165,8 +174,9 @@ body,
 .hud-status-text {
   font-size: 12.5px;
   font-weight: 500;
-  color: #eceae2;
-  white-space: nowrap;
+  color: #eff6fa;
+  text-align: center;
+  line-height: 1.25;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -193,7 +203,7 @@ body,
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #eceae2;
+  color: #eff6fa;
   background: rgba(255, 255, 255, 0.08);
   padding: 2px 6px;
   border-radius: 5px;
@@ -218,7 +228,9 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
 }
 
 .hud-action-btn.finish {
@@ -232,6 +244,13 @@ body,
 }
 
 .hud-action-btn.cancel:hover {
-  background: rgba(224, 90, 58, 0.32);
-  border-color: rgba(224, 90, 58, 0.6);
+  background: rgba(130, 234, 208, 0.32);
+  border-color: rgba(130, 234, 208, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

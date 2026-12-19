@@ -1,179 +1,157 @@
-import React from 'react';
-import type { AppSettings, DownloadProgressEvent, ModelId, ModelStatus } from '../../../shared/types';
+import { useState } from 'react';
+import type {
+  AppSettings,
+  DownloadProgressEvent,
+  ModelId,
+  ModelStatus,
+  SystemCapabilities,
+} from '../../../shared/types';
+import { Icon, useText } from './Ui';
 
-interface ModelManagerProps {
+interface Props {
   models: ModelStatus[];
+  downloading: ModelId | null;
+  progress: DownloadProgressEvent | null;
+  download: (id: ModelId) => Promise<void>;
+  remove: (id: ModelId) => Promise<void>;
+  caps: SystemCapabilities;
   settings: AppSettings;
-  cacheDir: string;
-  bundledDir: string;
-  downloadingId: ModelId | null;
-  progressByModel: Partial<Record<ModelId, DownloadProgressEvent>>;
-  errorMessage: string | null;
-  onDownload: (modelId: ModelId) => Promise<void>;
-  onDelete: (modelId: ModelId) => Promise<void>;
-  onActivate: (model: ModelStatus) => Promise<void>;
+  update: (patch: Partial<AppSettings>) => Promise<void>;
+  busy: boolean;
 }
-
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 MB';
-  const mb = bytes / (1024 * 1024);
-  if (mb >= 1024) {
-    return `${(mb / 1024).toFixed(2)} GB`;
-  }
-  return `${Math.round(mb)} MB`;
-}
-
-export const ModelManager: React.FC<ModelManagerProps> = ({
+export function ModelManager({
   models,
-  cacheDir,
-  bundledDir,
-  downloadingId,
-  progressByModel,
-  errorMessage,
-  onDownload,
-  onDelete,
-  onActivate,
-}) => {
-  const whisperModels = models.filter((m) => m.kind === 'whisper');
-  const llmModels = models.filter((m) => m.kind === 'llm');
+  downloading,
+  progress,
+  download,
+  remove,
+  caps,
+  settings,
+  update,
+  busy,
+}: Props) {
+  const t = useText();
+  const [confirm, setConfirm] = useState<ModelId | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const disabled = !!downloading || deleting || busy;
 
-  const renderSection = (title: string, desc: string, items: ModelStatus[]) => (
-    <section className="card">
-      <div className="card-header">
-        <div>
-          <h3 className="card-title">{title}</h3>
-          <p className="card-desc">{desc}</p>
-        </div>
-      </div>
-
-      <div className="model-list">
-        {items.map((model) => {
-          const progress = progressByModel[model.id];
-          const isDownloading = downloadingId === model.id;
-          const pct = typeof progress?.progress === 'number' ? Math.round(progress.progress) : 0;
-          const isActiveAndReady = model.active && model.downloaded;
-
-          return (
-            <div key={model.id} className={`model-row ${isActiveAndReady ? 'active' : ''}`}>
-              <div className="model-row-main">
-                <div className="model-info">
-                  <div className="model-title-line">
-                    <span className="model-name">{model.name}</span>
-                    {isActiveAndReady && <span className="pill-tag active">Aktif</span>}
-                    {model.downloaded ? (
-                      <span className="pill-tag ready">
-                        {model.bundled ? 'Gömülü · Anında Çevrimdışı' : 'Çevrimdışı Hazır'} (
-                        {formatBytes(model.sizeBytesOnDisk)})
-                      </span>
-                    ) : (
-                      <span className="pill-tag">~{model.approxSizeMb} MB</span>
-                    )}
-                  </div>
-                  <div className="model-meta">
-                    {model.id} · {model.subtitle}
-                  </div>
-                  <p className="model-desc">{model.description}</p>
-                </div>
-
-                <div className="model-actions">
-                  {!model.downloaded ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={Boolean(downloadingId)}
-                      onClick={() => void onDownload(model.id)}
-                    >
-                      {isDownloading ? 'İndiriliyor…' : 'İndir'}
-                    </button>
-                  ) : (
-                    <>
-                      {!model.active && (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          disabled={Boolean(downloadingId)}
-                          onClick={() => void onActivate(model)}
-                        >
-                          Aktif Yap
-                        </button>
-                      )}
-                      {!model.bundled && (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          disabled={Boolean(downloadingId)}
-                          onClick={() => void onDelete(model.id)}
-                        >
-                          Sil
-                        </button>
-                      )}
-                    </>
-                  )}
-                </div>
-              </div>
-
-              {isDownloading && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ width: `${Math.max(4, pct)}%` }} />
-                  </div>
-                  <span className="progress-caption">
-                    {progress?.file
-                      ? `${progress.file} indiriliyor (%${pct})`
-                      : 'Yerel ONNX modeli hazırlanıyor…'}
-                  </span>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-
-  return (
-    <>
-      <div className="page-header">
-        <div>
-          <h2 className="page-title">Yerel Çevrimdışı Modeller</h2>
-          <p className="page-subtitle">
-            Tüm modeller bilgisayarınızın işlemcisi (CPU) üzerinde ONNX Runtime ile <code>local_files_only: true</code> modunda %100 çevrimdışı çalışır.
-          </p>
-        </div>
-      </div>
-
-      <section className="card">
-        <div className="diag-grid">
-          <div className="diag-item">
-            <span className="diag-key">Gömülü Model Dizini</span>
-            <span className="diag-val">{bundledDir || 'Hazırlanıyor…'}</span>
+  function row(m: ModelStatus) {
+    const selected =
+      m.kind === 'whisper'
+        ? m.id === settings.whisperModel
+        : m.id === settings.cleanupLlmModel && settings.cleanupTier === 'rules-and-llm';
+    const active = selected && m.downloaded;
+    const pct = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
+    const activate = () =>
+      update(
+        m.kind === 'whisper'
+          ? { whisperModel: m.id as AppSettings['whisperModel'] }
+          : {
+              cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
+              cleanupTier: 'rules-and-llm',
+            },
+      );
+    return (
+      <div key={m.id} className="model">
+        <div className="row between wrap">
+          <div className="row wrap">
+            <b>{m.name}</b>
+            {active && <span className="badge">{t('Etkin', 'Active')}</span>}
+            {m.bundled && <span className="meta">{t('Dahili', 'Bundled')}</span>}
           </div>
-          <div className="diag-item">
-            <span className="diag-key">Kullanıcı Model Önbellek Dizini</span>
-            <span className="diag-val">{cacheDir || 'Hazırlanıyor…'}</span>
-          </div>
+          <span className="meta">
+            {m.downloaded
+              ? Math.round(m.sizeBytesOnDisk / 1048576).toLocaleString(settings.uiLanguage)
+              : '~' + m.approxSizeMb}{' '}
+            MB
+          </span>
         </div>
-        {errorMessage && (
-          <div className="setup-banner">
-            <div className="setup-banner-text">
-              <strong>Model işlemi başarısız oldu</strong>
-              <span>{errorMessage}</span>
-            </div>
+        <p>{settings.uiLanguage === 'tr' ? m.description : m.descriptionEn}</p>
+        <div className="row wrap">
+          {!m.downloaded ? (
+            <button className="btn" disabled={disabled} onClick={() => void download(m.id)}>
+              <Icon name="download" />
+              {downloading === m.id ? t('İndiriliyor…', 'Downloading…') : t('İndir', 'Download')}
+            </button>
+          ) : (
+            !active && (
+              <button className="btn" disabled={disabled} onClick={() => void activate()}>
+                {t('Etkinleştir', 'Activate')}
+              </button>
+            )
+          )}
+          {m.downloaded &&
+            !m.bundled &&
+            (confirm !== m.id ? (
+              <button className="flat red" disabled={disabled} onClick={() => setConfirm(m.id)}>
+                {t('Kaldır', 'Remove')}
+              </button>
+            ) : (
+              <>
+                <button className="flat" onClick={() => setConfirm(null)}>
+                  {t('Vazgeç', 'Cancel')}
+                </button>
+                <button
+                  className="btn danger"
+                  disabled={disabled}
+                  onClick={async () => {
+                    setDeleting(true);
+                    try {
+                      await remove(m.id);
+                    } finally {
+                      setDeleting(false);
+                      setConfirm(null);
+                    }
+                  }}
+                >
+                  {t('Dosyaları sil', 'Delete files')}
+                </button>
+              </>
+            ))}
+        </div>
+        {downloading === m.id && (
+          <div role="status">
+            <progress value={pct || undefined} max={100} />
+            <p>
+              {progress?.file} {pct > 0 ? pct + '%' : t('Hazırlanıyor…', 'Preparing…')}
+            </p>
           </div>
         )}
+      </div>
+    );
+  }
+  return (
+    <>
+      <header>
+        <h1>{t('Yerel modeller', 'Local models')}</h1>
+      </header>
+      <p>
+        {t(
+          'İndirme için internet gerekir. Dikte ve düzenleme cihazınızda çalışır.',
+          'Downloads need internet access. Dictation and editing run on your device.',
+        )}
+      </p>
+      {busy && (
+        <p role="status">
+          {t(
+            'Model değiştirmek için diktenin bitmesini bekleyin.',
+            'Wait for dictation to finish before changing models.',
+          )}
+        </p>
+      )}
+      <section className="card">
+        <h2>{t('Konuşma tanıma ve çeviri', 'Speech recognition and translation')}</h2>
+        {models.filter((m) => m.kind === 'whisper').map(row)}
       </section>
-
-      {renderSection(
-        'Konuşma Tanıma ve Türkçe → İngilizce Çeviri (Whisper ONNX)',
-        'En yüksek Türkçe → İngilizce çeviri doğruluğu için Whisper Medium uygulama içinde gömülü gelir. İhtiyaç halinde daha hafif modeller indirilebilir.',
-        whisperModels,
-      )}
-
-      {renderSection(
-        'İsteğe Bağlı 2. Aşama Akıllı Düzenleme (Qwen 2.5 Instruct ONNX)',
-        'Uzun paragrafları akıcılaştırmak için isteğe bağlı yerel dil modeli. Anlık Akıllı Kurallar herhangi bir LLM indirmeden her zaman <1 ms içinde çalışır.',
-        llmModels,
-      )}
+      <section className="card">
+        <h2>{t('İsteğe bağlı metin düzenleme', 'Optional text editing')}</h2>
+        {models.filter((m) => m.kind === 'llm').map(row)}
+      </section>
+      <details>
+        <summary>{t('Dosya konumları', 'Storage locations')}</summary>
+        <p>{caps.bundledModelsDir}</p>
+        <p>{caps.modelsCacheDir}</p>
+      </details>
     </>
   );
-};
+}

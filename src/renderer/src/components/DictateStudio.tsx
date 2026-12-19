@@ -1,508 +1,422 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { useEffect, useState } from 'react';
 import type {
   AppSettings,
+  AppTabId,
   CleanupPreviewResult,
   DictationCompletedEvent,
-  DictationMode,
   HudPayload,
+  SpokenLanguage,
+  SystemCapabilities,
 } from '../../../shared/types';
+import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { Copy, Icon, useText } from './Ui';
 
-interface DictateStudioProps {
+interface Props {
   settings: AppSettings;
-  platform: NodeJS.Platform;
-  whisperReady: boolean;
-  whisperModelName: string;
+  startedAt: number;
   llmReady: boolean;
-  hudPhase: HudPayload['phase'];
-  lastResult: DictationCompletedEvent | null;
-  statusNotice: string | null;
-  onDismissNotice: () => void;
-  scratchpadText: string;
-  onScratchpadChange: (next: string) => void;
-  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  onOpenModels: () => void;
-  onOpenSettings: () => void;
+  phase: HudPayload['phase'];
+  caps: SystemCapabilities;
+  draft: string;
+  setDraft: (text: string) => void;
+  ready: boolean;
+  model: string;
+  downloading: boolean;
+  result: DictationCompletedEvent | null;
+  update: (patch: Partial<AppSettings>) => Promise<void>;
+  open: (tab: AppTabId) => void;
+  forget: () => void;
 }
 
-const SAMPLE_PHRASES: Array<{ label: string; mode: DictationMode; text: string }> = [
-  {
-    label: 'TR → EN Cümle İçi Düzeltme',
-    mode: 'tr-to-en',
-    text: 'Uh tomorrow at two, no sorry at three let us review the backend pull request, I mean.',
-  },
-  {
-    label: 'Türkçe Dolgu ve Düzeltme',
-    mode: 'same-language',
-    text: 'Şey yani saat ikide, hayır pardon saat üçte backend api loglarına bakalım yani.',
-  },
-  {
-    label: '"hiçbir şey" Koruması',
-    mode: 'same-language',
-    text: 'Şey aslında hiçbir şey değişmedi ama başka bir şey daha kontrol edelim.',
-  },
-  {
-    label: '"er ya da geç" Koruması',
-    mode: 'same-language',
-    text: 'Yani er ya da geç bu pull request merge edilecek.',
-  },
-];
+function Wave({ levels }: { levels: number[] | null }) {
+  return (
+    <div className="wave" aria-hidden="true">
+      {Array.from({ length: 48 }, (_, i) => {
+        const v = i / 48;
+        const a = (Math.sin(i * 0.46) + Math.cos(i * 1.7) + 2.4) / 4.4;
+        const height = levels
+          ? 3 + levels[Math.floor(i / 2)] * 62
+          : 3 + (8 + Math.sin(v * Math.PI) * 43 + v * 25) * a * a;
+        return (
+          <i
+            key={i}
+            style={{ height, opacity: 0.18 + 0.82 * v, animationDelay: '-' + i * 0.14 + 's' }}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
-const SPOKEN_LANG_LABELS: Record<AppSettings['sameLanguageSource'], string> = {
-  turkish: 'TÜRKÇE',
-  english: 'İNGİLİZCE',
-  auto: 'OTOMATİK',
-};
+function Preview({ settings }: { settings: AppSettings }) {
+  const t = useText();
+  const [input, setInput] = useState(
+    settings.mode === 'tr-to-en'
+      ? 'Uh, review the api, no sorry, the backend logs.'
+      : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
+  );
+  const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
+  const [running, setRunning] = useState(false);
+  return (
+    <details className="preview">
+      <summary>{t('Metin temizlemeyi dene', 'Test text cleanup')}</summary>
+      <p>
+        {t(
+          'Örnek bir çıktıda kuralları ve sözlüğünüzü deneyin. Bu adım çeviri yapmaz.',
+          'Try the rules and your glossary on sample output. This step does not translate.',
+        )}
+      </p>
+      <form
+        className="row"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!input.trim() || running) return;
+          setRunning(true);
+          try {
+            setPreview(
+              await window.sozyaz.testSmartCleanup(
+                input,
+                settings.mode,
+                settings.cleanupTier === 'rules-and-llm',
+                settings.sameLanguageSource,
+              ),
+            );
+          } finally {
+            setRunning(false);
+          }
+        }}
+      >
+        <input
+          value={input}
+          maxLength={4000}
+          aria-label={t('Deneme metni', 'Sample text')}
+          disabled={running}
+          onChange={(e) => {
+            setInput(e.target.value);
+            setPreview(null);
+          }}
+        />
+        <button className="btn" disabled={!input.trim() || running}>
+          {t('Önizle', 'Preview')}
+        </button>
+      </form>
+      {preview && (
+        <p role="status">
+          {preview.finalText} · {preview.usedLlm ? 'Qwen' : t('Kurallar', 'Rules')}
+        </p>
+      )}
+    </details>
+  );
+}
 
-export const DictateStudio: React.FC<DictateStudioProps> = ({
+export function DictateStudio({
   settings,
-  platform,
-  whisperReady,
-  whisperModelName,
+  phase,
+  startedAt,
   llmReady,
-  hudPhase,
-  lastResult,
-  statusNotice,
-  onDismissNotice,
-  scratchpadText,
-  onScratchpadChange,
-  onUpdateSettings,
-  onOpenModels,
-  onOpenSettings,
-}) => {
-  const [copiedScratchpad, setCopiedScratchpad] = useState(false);
-  const [showDiff, setShowDiff] = useState(true);
-  const [sandboxOpen, setSandboxOpen] = useState(false);
-  const [sampleInput, setSampleInput] = useState(SAMPLE_PHRASES[0].text);
-  const [previewMode, setPreviewMode] = useState<DictationMode>(settings.mode);
-  const [previewResult, setPreviewResult] = useState<CleanupPreviewResult | null>(null);
-  const [runningPreview, setRunningPreview] = useState(false);
-
+  caps,
+  draft,
+  setDraft,
+  ready,
+  model,
+  downloading,
+  result,
+  update,
+  open,
+  forget,
+}: Props) {
+  const t = useText();
+  const [levels, setLevels] = useState<number[] | null>(null);
+  const [undo, setUndo] = useState('');
+  const [seconds, setSeconds] = useState(0);
+  const listening = phase === 'listening';
+  const processing = phase === 'processing';
+  const busy = listening || processing;
   useEffect(() => {
-    setPreviewMode(settings.mode);
-  }, [settings.mode]);
-
-  const isListening = hudPhase === 'listening';
-  const isProcessing = hudPhase === 'processing';
-  const hotkeyText = formatAcceleratorForDisplay(settings.hotkey, platform);
-  const modeSwitchText = formatAcceleratorForDisplay(settings.modeSwitchHotkey, platform);
-
-  const scratchpadStats = useMemo(() => {
-    const trimmed = scratchpadText.trim();
-    if (!trimmed) return { words: 0, chars: 0 };
-    return {
-      words: trimmed.split(/\s+/).filter(Boolean).length,
-      chars: scratchpadText.length,
-    };
-  }, [scratchpadText]);
-
-  const triggerDesc =
-    settings.triggerMode === 'hybrid'
-      ? 'Basılı tutarak konuşun veya kısa basarak eller serbest kilitleyin'
+    if (listening) return window.sozyaz.onLevels(setLevels);
+    setLevels(null);
+  }, [listening]);
+  const translating = settings.mode === 'tr-to-en';
+  const hotkey = formatAcceleratorForDisplay(settings.hotkey, caps.platform);
+  const words = draft.trim() ? draft.trim().split(/\s+/u).length : 0;
+  useEffect(() => {
+    if (!listening) return;
+    const start = startedAt || Date.now();
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 250);
+    return () => clearInterval(timer);
+  }, [listening, startedAt]);
+  useEffect(() => {
+    if (draft) setUndo('');
+  }, [draft]);
+  const title = !ready
+    ? t('Modellere git', 'View models')
+    : listening
+      ? t('Bitir', 'Finish')
+      : processing
+        ? t('İptal et', 'Cancel')
+        : t('Dikteyi başlat', 'Start dictation');
+  const toggle = () =>
+    listening
+      ? window.sozyaz.stopDictation()
+      : processing
+        ? window.sozyaz.cancelDictation()
+        : window.sozyaz.startStudioDictation();
+  const trigger =
+    settings.triggerMode === 'toggle' || caps.hotkeyBackend === 'globalShortcut'
+      ? t('Başlatmak ve bitirmek için basın.', 'Press to start and again to finish.')
       : settings.triggerMode === 'hold'
-        ? 'Konuşmak için basılı tutun, yazdırmak için bırakın'
-        : 'Başlatmak için bir kez, bitirmek için tekrar basın';
-
-  const handleToggleStudioDictation = async () => {
-    if (isListening) {
-      await window.fisilda.stopDictation();
-    } else {
-      await window.fisilda.startStudioDictation();
-    }
-  };
-
-  const handleCopyScratchpad = async () => {
-    if (!scratchpadText.trim()) return;
-    await window.fisilda.copyToClipboard(scratchpadText);
-    setCopiedScratchpad(true);
-    setTimeout(() => setCopiedScratchpad(false), 1500);
-  };
-
-  const runPreviewFor = async (textToClean: string, modeToUse: DictationMode) => {
-    if (!textToClean.trim()) return;
-    setRunningPreview(true);
-    try {
-      const spokenLang = modeToUse === 'same-language' ? settings.sameLanguageSource : 'turkish';
-      const res = await window.fisilda.testSmartCleanup(
-        textToClean,
-        modeToUse,
-        settings.cleanupTier === 'rules-and-llm' && llmReady,
-        spokenLang,
-      );
-      setPreviewResult(res);
-    } finally {
-      setRunningPreview(false);
-    }
+        ? t('Konuşurken basılı tutun.', 'Hold while speaking.')
+        : t('Basılı tutun veya bir kez basıp bırakın.', 'Hold to talk or tap for hands-free.');
+  const langs = {
+    turkish: t('Türkçe', 'Turkish'),
+    english: t('İngilizce', 'English'),
+    auto: t('Otomatik', 'Auto-detect'),
   };
 
   return (
     <>
-      <div className="page-header">
-        <div>
-          <h2 className="page-title">Dikte Stüdyosu</h2>
-          <p className="page-subtitle">
-            Genel kısayolunuzla istediğiniz uygulamada doğal şekilde konuşun veya doğrudan aşağıdaki alanda dikte edin.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="btn btn-sm"
-          onClick={onOpenSettings}
-          title="Kısayolları, tetikleme modunu ve mikrofonu özelleştirin"
-        >
-          <span>Kısayol:</span>
-          <span className="kbd">{hotkeyText}</span>
+      <header>
+        <h1>{t('Dikte stüdyosu', 'Dictation studio')}</h1>
+        <button className="model-status" onClick={() => open('models')}>
+          <i className={'dot ' + (!ready ? 'warn' : '')} />
+          {ready ? model : t('Model gerekli', 'Model required')}
         </button>
-      </div>
-
-      <div className="hero-strip">
-        <div className="hero-strip-left">
-          <span
-            className={`status-dot ${
-              isListening ? 'listening' : isProcessing ? 'processing' : whisperReady ? '' : 'warn'
-            }`}
-          />
-          <span className="hero-strip-copy">
-            {isListening ? (
-              <>
-                <strong>Canlı dinleniyor…</strong> Şimdi konuşun; yazdırmak için{' '}
-                <span className="kbd">{hotkeyText}</span>, iptal için{' '}
-                <span className="kbd">Esc</span> tuşuna basın.
-              </>
-            ) : isProcessing ? (
-              <>
-                <strong>
-                  {settings.mode === 'tr-to-en'
-                    ? 'Türkçe → İngilizce çevriliyor…'
-                    : 'Çevrimdışı çözümleniyor…'}
-                </strong>{' '}
-                {whisperModelName.split(' (')[0]} yerel olarak çalışıyor.
-              </>
-            ) : (
-              <>
-                <strong>Her yerde hazır:</strong> <span className="kbd">{hotkeyText}</span> —{' '}
-                {triggerDesc}.
-              </>
-            )}
-          </span>
+      </header>
+      {caps.hotkeyWarning && (
+        <div className="banner">
+          {t(
+            'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
+            'Global shortcut unavailable. You can still dictate in the studio.',
+          )}
+          <button className="btn" onClick={() => open('settings')}>
+            {t('Ayarlar', 'Settings')}
+          </button>
         </div>
-        <span className="pill-tag ready">{whisperModelName.split(' (')[0]}</span>
-      </div>
-
-      <section className={`card ${isListening ? 'recording-active' : ''}`}>
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Canlı Dikte Alanı</h3>
-            <p className="card-desc">
-              Stüdyo odaktayken <span className="kbd">{hotkeyText}</span> kısayoluna basın (veya Başlat’a tıklayın). VS Code, Slack ya da tarayıcıya geçtiğinizde metin doğrudan oraya yapıştırılır.
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            {!whisperReady && (
-              <button type="button" className="btn btn-sm" onClick={onOpenModels}>
-                Model İndir
-              </button>
-            )}
-            {isListening && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void window.fisilda.cancelDictation()}
-              >
-                İptal (Esc)
-              </button>
-            )}
+      )}
+      <section className={'recorder ' + phase}>
+        <div className="modes">
+          <div className="segmented" role="group" aria-label={t('Dikte modu', 'Dictation mode')}>
             <button
-              type="button"
-              id="studio-dictate-btn"
-              className={`btn ${isListening ? 'btn-danger' : 'btn-primary'}`}
-              disabled={isProcessing || (!whisperReady && !isListening)}
-              onClick={() => void handleToggleStudioDictation()}
+              disabled={busy}
+              aria-pressed={translating}
+              onClick={() => void update({ mode: 'tr-to-en' })}
             >
-              {isListening
-                ? 'Bitir ve Yazdır'
-                : isProcessing
-                  ? 'Çevrimdışı İşleniyor…'
-                  : 'Dikteyi Başlat'}
-            </button>
-          </div>
-        </div>
-
-        {(isListening || isProcessing) && (
-          <div className={`live-recording-strip ${isProcessing ? 'processing' : ''}`}>
-            <span style={{ fontSize: '12.5px', fontWeight: 600 }}>
-              {isListening
-                ? settings.mode === 'tr-to-en'
-                  ? '● Türkçe konuşma kaydediliyor → temiz İngilizce yazdırılacak'
-                  : `● Aynı dilde kayıt yapılıyor (${SPOKEN_LANG_LABELS[settings.sameLanguageSource]})`
-                : '⏳ Yerel ONNX çözümleme ve akıllı temizleme çalışıyor…'}
-            </span>
-            <span className="model-meta">
-              {isListening ? 'Yüzen gösterge aktif' : '%100 yerel CPU'}
-            </span>
-          </div>
-        )}
-
-        {statusNotice && !isListening && !isProcessing && (
-          <div className="setup-banner info-banner">
-            <div className="setup-banner-text">
-              <strong>Dikte bildirimi</strong>
-              <span>{statusNotice}</span>
-            </div>
-            <button type="button" className="btn btn-sm" onClick={onDismissNotice}>
-              Kapat
-            </button>
-          </div>
-        )}
-
-        <textarea
-          id="scratchpad-editor"
-          className="scratchpad-textarea"
-          value={scratchpadText}
-          onChange={(e) => onScratchpadChange(e.target.value)}
-          placeholder="Temizlenmiş İngilizce (veya Türkçe) dikte çıktınız burada görünür. Başka bir uygulamadayken Ctrl + Alt kısayolunu basılı tutun veya kısa basın; metin odaktaki alana otomatik yapıştırılır."
-        />
-
-        <div className="scratchpad-footer">
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void handleCopyScratchpad()}
-              disabled={!scratchpadText.trim()}
-            >
-              {copiedScratchpad ? 'Kopyalandı!' : 'Metni Kopyala'}
+              {langs.turkish}
+              <Icon name="arrow" />
+              {langs.english}
             </button>
             <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => onScratchpadChange('')}
-              disabled={!scratchpadText}
+              disabled={busy}
+              aria-pressed={!translating}
+              onClick={() => void update({ mode: 'same-language' })}
             >
-              Temizle
+              {t('Aynı dil', 'Same language')}
             </button>
-            {scratchpadStats.words > 0 && (
-              <span className="scratchpad-stats">
-                {scratchpadStats.words} kelime · {scratchpadStats.chars} karakter
-              </span>
-            )}
           </div>
-
-          {lastResult && lastResult.finalText && (
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={() => setShowDiff((v) => !v)}
+          {!translating && (
+            <select
+              aria-label={t('Konuşulan dil', 'Spoken language')}
+              value={settings.sameLanguageSource}
+              disabled={busy}
+              onChange={(e) =>
+                void update({ sameLanguageSource: e.target.value as SpokenLanguage })
+              }
             >
-              {showDiff ? 'Temizleme Farkını Gizle' : 'Temizleme Farkını Göster'} (
-              {lastResult.durationMs} ms
-              {lastResult.usedLlm ? ' · Qwen' : ' · Kurallar'})
-            </button>
+              {Object.entries(langs).map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
           )}
         </div>
-
-        {showDiff && lastResult && lastResult.finalText && (
-          <div className="diff-box">
-            <div className="diff-row">
-              <span className="diff-label">Ham Whisper</span>
-              <span className="diff-val">{lastResult.rawWhisperText}</span>
-            </div>
-            {lastResult.usedLlm && lastResult.stage1Text !== lastResult.finalText && (
-              <div className="diff-row">
-                <span className="diff-label">1. Aşama Kural</span>
-                <span className="diff-val">{lastResult.stage1Text}</span>
-              </div>
-            )}
-            <div className="diff-row">
-              <span className="diff-label">Nihai Çıktı</span>
-              <span className="diff-val final">{lastResult.finalText}</span>
-            </div>
-          </div>
-        )}
-      </section>
-
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h3 className="card-title">Çeviri Modu ve Akıllı Temizleme</h3>
-            <p className="card-desc">
-              Modlar arasında her yerden <span className="kbd">{modeSwitchText}</span> kısayoluyla veya sistem tepsisi menüsünden geçiş yapabilirsiniz.
-            </p>
-          </div>
-        </div>
-
-        <div className="mode-grid">
+        <div className="sound">
+          <Wave levels={levels} />
           <button
-            type="button"
-            className={`mode-option ${settings.mode === 'tr-to-en' ? 'selected' : ''}`}
-            onClick={() => void onUpdateSettings({ mode: 'tr-to-en' })}
+            id="studio-dictate-btn"
+            className="mic"
+            aria-label={title}
+            title={title}
+            disabled={!busy && downloading}
+            onClick={() => (ready ? void toggle() : open('models'))}
           >
-            <div className="mode-option-top">
-              <span className="mode-option-title">Türkçe Konuş → İngilizce Yaz</span>
-              <span className="mode-tag">TR → EN</span>
-            </div>
-            <p className="mode-option-copy">
-              Doğal şekilde Türkçe konuşun (pull request, backend, deploy gibi İngilizce teknik terimleri karıştırabilirsiniz). Akıcı ve temiz İngilizce yazar.
-            </p>
+            <Icon name={!ready ? 'download' : busy ? 'stop' : 'dictate'} />
           </button>
-
-          <button
-            type="button"
-            className={`mode-option ${settings.mode === 'same-language' ? 'selected' : ''}`}
-            onClick={() => void onUpdateSettings({ mode: 'same-language' })}
-          >
-            <div className="mode-option-top">
-              <span className="mode-option-title">Aynı Dilde Dikte</span>
-              <span className="mode-tag">TR / EN</span>
-            </div>
-            <p className="mode-option-copy">
-              Konuştuğunuz dilde yazıya döker ve temizler — Türkçe, İngilizce veya otomatik dil algılama.
-            </p>
-          </button>
+          <Wave levels={levels} />
         </div>
-
-        {settings.mode === 'same-language' && (
-          <div className="segmented-row">
-            <span className="segmented-label">Konuşulan dil</span>
-            <div className="segmented" role="group" aria-label="Konuşulan dil">
-              {(
-                [
-                  ['turkish', 'Türkçe'],
-                  ['english', 'İngilizce'],
-                  ['auto', 'Otomatik Algıla'],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  className={`segmented-btn ${settings.sameLanguageSource === val ? 'active' : ''}`}
-                  onClick={() => void onUpdateSettings({ sameLanguageSource: val })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div className="segmented-row">
-          <div>
-            <span className="segmented-label">Akıllı Metin Temizleme</span>
-            <div className="setting-hint">
-              {settings.cleanupTier === 'rules-and-llm'
-                ? llmReady
-                  ? 'Aktif: Anlık Akıllı Kurallar + Yerel Qwen Instruct düzenlemesi.'
-                  : 'Yerel Modeller sekmesinden Qwen modeli indirilene kadar Anlık Akıllı Kurallar kullanılır.'
-                : settings.cleanupTier === 'rules-only'
-                  ? 'Aktif: <1 ms içinde dolgu kelimeleri, kekelemeleri ve cümle içi düzeltmeleri temizler.'
-                  : 'Sonradan temizleme olmadan ham Whisper çıktısı.'}
-            </div>
-          </div>
-          <div className="segmented" role="group" aria-label="Akıllı metin temizleme seviyesi">
-            {(
-              [
-                ['rules-only', 'Anlık Kurallar'],
-                ['rules-and-llm', 'Kurallar + Yerel LLM'],
-                ['off', 'Kapalı'],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                className={`segmented-btn ${settings.cleanupTier === val ? 'active' : ''}`}
-                onClick={() => void onUpdateSettings({ cleanupTier: val })}
-              >
-                {label}
+        <div className="center">
+          <strong aria-live="polite">
+            {!ready
+              ? t('Bir konuşma modeli seçin', 'Select a speech model')
+              : listening
+                ? t('Dinleniyor', 'Listening')
+                : processing
+                  ? translating
+                    ? t('İngilizceye çevriliyor…', 'Translating to English…')
+                    : t('Yazıya çevriliyor…', 'Transcribing…')
+                  : translating
+                    ? t('Türkçe konuşun, İngilizce yazın', 'Speak Turkish, write in English')
+                    : t('Konuştuğunuz dilde yazın', 'Write in the language you speak')}
+          </strong>
+          {busy ? (
+            <div className="row">
+              {listening && (
+                <span className="timer">
+                  {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')} / 5:00
+                </span>
+              )}
+              <button className="link" onClick={() => void window.sozyaz.cancelDictation()}>
+                {t('İptal', 'Cancel')} · Esc
               </button>
-            ))}
-          </div>
+            </div>
+          ) : !ready ? (
+            <button className="link" onClick={() => open('models')}>
+              {downloading ? t('İndiriliyor…', 'Downloading…') : t('Modellere git', 'View models')}
+            </button>
+          ) : (
+            <p>
+              {caps.hotkeyWarning ? (
+                t('Başlamak için mikrofona tıklayın.', 'Click the microphone to start.')
+              ) : (
+                <>
+                  <kbd>{hotkey}</kbd> {trigger}
+                </>
+              )}
+            </p>
+          )}
         </div>
       </section>
 
-      <section className="card">
-        <button
-          type="button"
-          className="disclosure-header"
-          aria-expanded={sandboxOpen}
-          onClick={() => setSandboxOpen((open) => !open)}
-        >
-          <div>
-            <h3 className="card-title">Akıllı Temizleme Deneme Alanı</h3>
-            <p className="card-desc">
-              Fısılda’nın dolgu ifadeleri (şey, yani, uh) nasıl sildiğini, cümle içi düzeltmeleri nasıl birleştirdiğini ve &ldquo;hiçbir şey&rdquo; gibi gerçek Türkçe kalıpları nasıl koruduğunu test edin.
-            </p>
-          </div>
-          <span className={`disclosure-chevron ${sandboxOpen ? 'open' : ''}`} aria-hidden="true">
-            ▼
+      <section className="editor">
+        <div className="row between">
+          <h2>{t('İstem', 'Prompt')}</h2>
+          <label className="inline">
+            <input
+              type="checkbox"
+              checked={settings.paragraph}
+              onChange={() => void update({ paragraph: !settings.paragraph })}
+            />
+            {t('Her kayıtta yeni paragraf', 'New paragraph per take')}
+          </label>
+        </div>
+        <textarea
+          id="scratchpad-editor"
+          value={draft}
+          aria-label={t('İstem metni', 'Prompt text')}
+          spellCheck={false}
+          onChange={(e) => setDraft(e.target.value)}
+          placeholder={
+            translating
+              ? t(
+                  'İngilizce çeviriniz burada görünecek. Yeni bir kayıtla devam edebilirsiniz.',
+                  'Your English translation will appear here. Dictate again to add more.',
+                )
+              : t('Metniniz burada görünecek.', 'Your transcript will appear here.')
+          }
+        />
+        <div className="row between editor-bottom">
+          <span className="meta">
+            {words} {t('kelime', words === 1 ? 'word' : 'words')} · {draft.length}{' '}
+            {t('karakter', draft.length === 1 ? 'character' : 'characters')}
           </span>
-        </button>
-
-        {sandboxOpen && (
-          <>
-            <div className="sample-chips">
-              {SAMPLE_PHRASES.map((sample) => (
-                <button
-                  key={sample.label}
-                  type="button"
-                  className={`chip-btn ${sampleInput === sample.text ? 'active' : ''}`}
-                  onClick={() => {
-                    setSampleInput(sample.text);
-                    setPreviewMode(sample.mode);
-                    void runPreviewFor(sample.text, sample.mode);
-                  }}
-                >
-                  {sample.label}
-                </button>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <input
-                type="text"
-                className="input-text"
-                style={{ flex: 1, minWidth: '240px' }}
-                value={sampleInput}
-                onChange={(e) => setSampleInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    void runPreviewFor(sampleInput, previewMode);
-                  }
-                }}
-                aria-label="Örnek dikte metni"
-              />
-              <button
-                type="button"
-                className="btn"
-                disabled={runningPreview || !sampleInput.trim()}
-                onClick={() => void runPreviewFor(sampleInput, previewMode)}
-              >
-                {runningPreview ? 'Temizleniyor…' : 'Temizlemeyi Önizle'}
+          <div className="row">
+            {undo && !draft ? (
+              <button className="flat" onClick={() => setDraft(undo)}>
+                <Icon name="undo" />
+                {t('Geri al', 'Undo')}
               </button>
-            </div>
-
-            {previewResult && (
-              <div className="diff-box">
-                <div className="diff-row">
-                  <span className="diff-label">Girdi</span>
-                  <span className="diff-val">{previewResult.rawInput}</span>
-                </div>
-                <div className="diff-row">
-                  <span className="diff-label">1. Aşama Kural</span>
-                  <span className="diff-val">{previewResult.stage1Text}</span>
-                </div>
-                <div className="diff-row">
-                  <span className="diff-label">
-                    Nihai ({previewResult.usedLlm ? 'Qwen LLM' : 'Kurallar'})
-                  </span>
-                  <span className="diff-val final">
-                    {previewResult.finalText} ({previewResult.durationMs} ms)
-                  </span>
-                </div>
-              </div>
+            ) : (
+              <button
+                className="flat"
+                disabled={!draft}
+                onClick={() => {
+                  setUndo(draft);
+                  setDraft('');
+                  forget();
+                }}
+              >
+                <Icon name="trash" />
+                {t('Temizle', 'Clear')}
+              </button>
             )}
-          </>
-        )}
+            <Copy text={draft} primary />
+          </div>
+        </div>
       </section>
+
+      {result && (
+        <details className="diff">
+          <summary>
+            {t('Son dikte', 'Last dictation')} ·{' '}
+            {(result.durationMs / 1000).toLocaleString(settings.uiLanguage, {
+              maximumFractionDigits: 1,
+            })}{' '}
+            {t('sn', 's')}
+          </summary>
+          <p>
+            <b>Whisper</b> · {result.rawWhisperText}
+          </p>
+          <p>
+            <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
+          </p>
+          <Copy text={result.finalText} />
+        </details>
+      )}
+
+      <div className="tools">
+        <label>
+          {t('Temizleme', 'Cleanup')}
+          <select
+            value={settings.cleanupTier}
+            disabled={busy}
+            onChange={(e) =>
+              void update({ cleanupTier: e.target.value as AppSettings['cleanupTier'] })
+            }
+          >
+            <option value="off">{t('Kapalı', 'Off')}</option>
+            <option value="rules-only">{t('Akıllı kurallar', 'Smart rules')}</option>
+            <option value="rules-and-llm">{t('Kurallar + Qwen', 'Rules + Qwen')}</option>
+          </select>
+        </label>
+        <button
+          className="flat"
+          role="switch"
+          aria-checked={settings.autoPaste}
+          disabled={busy}
+          onClick={() => void update({ autoPaste: !settings.autoPaste })}
+        >
+          {t('Diğer uygulamalara yapıştır', 'Paste into other apps')}
+          <span className="switch" />
+        </button>
+      </div>
+      {settings.cleanupTier === 'rules-and-llm' && !llmReady && (
+        <div className="banner">
+          {t(
+            'Qwen yüklü değil. Şimdilik kurallar uygulanır.',
+            'Qwen is missing. Using rules for now.',
+          )}
+          <button className="btn" onClick={() => open('models')}>
+            {t('Modeller', 'Models')}
+          </button>
+        </div>
+      )}
+      <p className="privacy">
+        <Icon name="lock" />
+        {t('Ses cihazınızda işlenir.', 'Audio is processed on your device.')}{' '}
+        {settings.saveHistory
+          ? t('Metin geçmişi açık.', 'Text history is on.')
+          : t('Metin geçmişi kapalı.', 'Text history is off.')}
+      </p>
+      <Preview
+        key={
+          settings.mode +
+          settings.sameLanguageSource +
+          settings.cleanupTier +
+          JSON.stringify(settings.terms)
+        }
+        settings={settings}
+      />
     </>
   );
-};
+}

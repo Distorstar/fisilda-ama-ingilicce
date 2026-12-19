@@ -72,13 +72,13 @@ async function runFallbackPaste(
       await execFileAsync('wtype', ['-M', 'ctrl', '-k', 'v', '-m', 'ctrl'], { timeout: 2000 });
       return { pasted: true, method: 'wtype' };
     } catch {
-      if (!await safeToPaste()) return { pasted: false, method: 'studio-scratchpad' };
+      if (!(await safeToPaste())) return { pasted: false, method: 'studio-scratchpad' };
     }
     try {
       await execFileAsync('ydotool', ['key', '29:1', '47:1', '47:0', '29:0'], { timeout: 2000 });
       return { pasted: true, method: 'ydotool' };
     } catch {
-      if (!await safeToPaste()) return { pasted: false, method: 'studio-scratchpad' };
+      if (!(await safeToPaste())) return { pasted: false, method: 'studio-scratchpad' };
     }
   }
 
@@ -110,7 +110,7 @@ export async function deliverText(
   // so Ctrl+V is never accidentally delivered as Ctrl+Alt+V.
   await waitForModifierRelease(uiohookAdapter);
 
-  if (!await safeToPaste()) return fallback;
+  if (!(await safeToPaste())) return fallback;
   if (uiohookAdapter.hasConflictingModifiersHeld?.()) {
     return { pasted: false, method: 'clipboard-only' };
   }
@@ -120,7 +120,7 @@ export async function deliverText(
   // On Wayland, prefer native Wayland input injectors before XTest-based uIOhook
   if (process.platform === 'linux' && displayServer === 'wayland') {
     result = await runFallbackPaste('wayland', safeToPaste);
-    if (!result.pasted && uiohookAdapter.active && await safeToPaste()) {
+    if (!result.pasted && uiohookAdapter.active && (await safeToPaste())) {
       try {
         uiohookAdapter.keyTap(KEY_CODES.V, [KEY_CODES.Ctrl]);
         result = { pasted: true, method: 'uiohook-xwayland' };

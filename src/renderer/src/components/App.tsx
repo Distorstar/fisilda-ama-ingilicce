@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { appendTake, textFor } from '../../../shared/text';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -16,515 +17,306 @@ import { DictateStudio } from './DictateStudio';
 import { HistoryList } from './HistoryList';
 import { ModelManager } from './ModelManager';
 import { SettingsPanel } from './SettingsPanel';
+import { Icon, Language } from './Ui';
 
-export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<AppTabId>('dictate');
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+const api = window.sozyaz;
+const tabs: AppTabId[] = ['dictate', 'history', 'models', 'settings'];
+
+export function App() {
+  const [active, setActive] = useState<AppTabId>('dictate');
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const current = useRef(settings);
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
-  const [capabilities, setCapabilities] = useState<SystemCapabilities | null>(null);
-  const [hudPhase, setHudPhase] = useState<HudPayload['phase']>('idle');
-  const [scratchpadText, setScratchpadText] = useState('');
-  const [lastResult, setLastResult] = useState<DictationCompletedEvent | null>(null);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
-  const [downloadingId, setDownloadingId] = useState<ModelId | null>(null);
-  const [progressByModel, setProgressByModel] = useState<
-    Partial<Record<ModelId, DownloadProgressEvent>>
-  >({});
-  const [modelError, setModelError] = useState<string | null>(null);
-
-  const refreshCapabilities = useCallback(async () => {
-    const caps = await window.fisilda.getCapabilities();
-    setCapabilities(caps);
+  const [caps, setCaps] = useState<SystemCapabilities | null>(null);
+  const [phase, setPhase] = useState<HudPayload['phase']>('idle');
+  const [startedAt, setStartedAt] = useState(0);
+  const [draft, setDraft] = useState('');
+  const [result, setResult] = useState<DictationCompletedEvent | null>(null);
+  const [notice, setNotice] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [downloading, setDownloading] = useState<ModelId | null>(null);
+  const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
+  const t = textFor(settings.uiLanguage);
+  const labels = {
+    dictate: t('Stüdyo', 'Studio'),
+    history: t('Geçmiş', 'History'),
+    models: t('Modeller', 'Models'),
+    settings: t('Ayarlar', 'Settings'),
+  };
+  const hotkey = (key: string) => formatAcceleratorForDisplay(key, caps?.platform ?? 'linux');
+  const whisper = models.find((m) => m.id === settings.whisperModel);
+  const ready = !!whisper?.downloaded;
+  const listening = phase === 'listening';
+  const busy = listening || phase === 'processing';
+  const refresh = useCallback(async () => setCaps(await api.getCapabilities()), []);
+  const update = useCallback(async (patch: Partial<AppSettings>) => {
+    await api.updateSettings(patch);
   }, []);
 
   useEffect(() => {
-    let mounted = true;
-    void Promise.all([
-      window.fisilda.getSettings(),
-      window.fisilda.getModels(),
-      window.fisilda.getHistory(),
-      window.fisilda.getCapabilities(),
-    ]).then(([s, m, h, c]) => {
-      if (!mounted) return;
+    let live = true;
+    function sync(s: AppSettings) {
+      if (current.current.uiLanguage !== s.uiLanguage) setNotice('');
+      current.current = s;
       setSettings(s);
-      setModels(m);
-      setHistory(h);
-      setCapabilities(c);
-      setIsInitialLoading(false);
-    });
-
-    const unsubSettings = window.fisilda.onSettingsChanged((next) => {
-      setSettings(next);
-      void Promise.all([window.fisilda.getModels(), window.fisilda.getCapabilities()]).then(
-        ([m, c]) => {
-          if (!mounted) return;
-          setModels(m);
-          setCapabilities(c);
-        },
+    }
+    const onError = (event: PromiseRejectionEvent) => {
+      event.preventDefault();
+      setNotice(
+        textFor(current.current.uiLanguage)(
+          'İşlem tamamlanamadı. Ayarlarınızı kontrol edip tekrar deneyin.',
+          'Action failed. Check your settings and try again.',
+        ),
       );
-    });
-
-    const unsubHistory = window.fisilda.onHistoryChanged((entries) => {
-      setHistory(entries);
-    });
-
-    const unsubHud = window.fisilda.onHudState((payload) => {
-      setHudPhase(payload.phase);
-      if (payload.phase === 'listening') {
-        setStatusNotice(null);
-      }
-    });
-
-    const unsubProgress = window.fisilda.onModelProgress((event) => {
-      setProgressByModel((prev) => ({ ...prev, [event.modelId]: event }));
-      if (event.status === 'error' && event.message) {
-        setModelError(event.message);
-      }
-    });
-
-    const unsubResult = window.fisilda.onDictationResult((result) => {
-      if (!result.finalText) {
-        if (result.emptyReason) {
-          setStatusNotice(result.emptyReason);
-        }
-        return;
-      }
-      setStatusNotice(null);
-      setLastResult(result);
-      if (result.source === 'studio-test' || result.pasteMethod === 'studio-scratchpad') {
-        setScratchpadText((prev) =>
-          prev.trim() ? `${prev.trimEnd()} ${result.finalText}` : result.finalText,
-        );
-      }
-    });
-
-    const unsubNavigate = window.fisilda.onNavigateTab((tab) => {
-      setActiveTab(tab);
-    });
-
-    const onMenuShortcut = (e: KeyboardEvent) => {
+    };
+    const onKey = (event: KeyboardEvent) => {
       if (
-        (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) ||
-        ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey)
+        (event.ctrlKey || event.metaKey || event.altKey) &&
+        !event.shiftKey &&
+        !(event.ctrlKey && event.altKey)
       ) {
-        const tabByDigit: Record<string, AppTabId> = {
-          Digit1: 'dictate',
-          Digit2: 'history',
-          Digit3: 'models',
-          Digit4: 'settings',
-        };
-        const targetTab = tabByDigit[e.code];
-        if (targetTab) {
-          e.preventDefault();
-          setActiveTab(targetTab);
+        const tab = tabs[Number(event.code.replace('Digit', '')) - 1];
+        if (tab) {
+          event.preventDefault();
+          setActive(tab);
         }
       }
     };
-    window.addEventListener('keydown', onMenuShortcut, false);
-
+    window.addEventListener('unhandledrejection', onError);
+    window.addEventListener('keydown', onKey);
+    void Promise.all([api.getSettings(), api.getModels(), api.getHistory(), api.getCapabilities()])
+      .then(([s, m, h, c]) => {
+        if (live) {
+          sync(s);
+          setModels(m);
+          setHistory(h);
+          setCaps(c);
+        }
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    const unsubs = [
+      api.onSettingsChanged((s) => {
+        sync(s);
+        void refresh();
+        void api.getModels().then(setModels);
+      }),
+      api.onHistoryChanged(setHistory),
+      api.onNavigateTab(setActive),
+      api.onModelProgress(setProgress),
+      api.onHudState((h) => {
+        setPhase(h.phase);
+        setStartedAt(h.startedAt ?? 0);
+        if (h.phase === 'listening') setNotice('');
+        if (h.phase === 'error' && h.message) setNotice(h.message);
+      }),
+      api.onDictationResult((r) => {
+        if (!r.finalText) {
+          setNotice(r.emptyReason ?? '');
+          return;
+        }
+        setNotice('');
+        setResult(r);
+        if (r.source === 'studio-test' || r.pasteMethod === 'studio-scratchpad') {
+          setDraft((prev) => appendTake(prev, r.finalText, current.current.paragraph));
+        }
+      }),
+    ];
     return () => {
-      mounted = false;
-      window.removeEventListener('keydown', onMenuShortcut, false);
-      unsubSettings();
-      unsubHistory();
-      unsubHud();
-      unsubProgress();
-      unsubResult();
-      unsubNavigate();
+      live = false;
+      unsubs.forEach((fn) => fn());
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('unhandledrejection', onError);
     };
-  }, []);
+  }, [refresh]);
+  useEffect(() => {
+    document.documentElement.lang = settings.uiLanguage;
+    document.title = 'Sözyaz · ' + labels[active];
+  }, [active, settings.uiLanguage]);
+  useEffect(() => {
+    document.querySelector('main')?.scrollTo(0, 0);
+  }, [active]);
+  useEffect(() => {
+    if (!busy) return;
+    const abort = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') void api.cancelDictation();
+    };
+    window.addEventListener('keydown', abort);
+    return () => window.removeEventListener('keydown', abort);
+  }, [busy]);
 
-  const handleUpdateSettings = useCallback(async (patch: Partial<AppSettings>) => {
-    const next = await window.fisilda.updateSettings(patch);
-    setSettings(next);
-    const [refreshedModels, refreshedCaps] = await Promise.all([
-      window.fisilda.getModels(),
-      window.fisilda.getCapabilities(),
-    ]);
-    setModels(refreshedModels);
-    setCapabilities(refreshedCaps);
-  }, []);
-
-  const handleResetSettings = useCallback(async () => {
-    const next = await window.fisilda.resetSettings();
-    setSettings(next);
-    const [refreshedModels, refreshedCaps] = await Promise.all([
-      window.fisilda.getModels(),
-      window.fisilda.getCapabilities(),
-    ]);
-    setModels(refreshedModels);
-    setCapabilities(refreshedCaps);
-  }, []);
-
-  const handleDownloadModel = useCallback(async (modelId: ModelId) => {
-    setModelError(null);
-    setDownloadingId(modelId);
+  async function download(id: ModelId) {
+    setNotice('');
+    setProgress(null);
+    setDownloading(id);
     try {
-      const updated = await window.fisilda.downloadModel(modelId);
-      setModels(updated);
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : String(err));
+      setModels(await api.downloadModel(id));
+    } catch {
+      setNotice(
+        t(
+          'İndirme başarısız. Bağlantınızı ve boş disk alanını kontrol edin.',
+          'Download failed. Check your connection and free space.',
+        ),
+      );
     } finally {
-      setDownloadingId(null);
+      setDownloading(null);
     }
-  }, []);
+  }
 
-  const handleDeleteModel = useCallback(async (modelId: ModelId) => {
-    setModelError(null);
-    try {
-      const updated = await window.fisilda.deleteModel(modelId);
-      setModels(updated);
-    } catch (err) {
-      setModelError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
-
-  const handleActivateModel = useCallback(
-    async (model: ModelStatus) => {
-      if (model.kind === 'whisper') {
-        await handleUpdateSettings({ whisperModel: model.id as AppSettings['whisperModel'] });
-      } else {
-        await handleUpdateSettings({ cleanupLlmModel: model.id as AppSettings['cleanupLlmModel'] });
-      }
-    },
-    [handleUpdateSettings],
-  );
-
-  const platform = capabilities?.platform ?? 'linux';
-
-  const activeWhisperModel = useMemo(
-    () => models.find((m) => m.id === settings.whisperModel),
-    [models, settings.whisperModel],
-  );
-
-  const activeWhisperReady = isInitialLoading || Boolean(activeWhisperModel?.downloaded);
-
-  const activeLlmReady = useMemo(
-    () => models.some((m) => m.id === settings.cleanupLlmModel && m.downloaded),
-    [models, settings.cleanupLlmModel],
-  );
-
-  const hasSystemWarning = Boolean(
-    capabilities &&
-      (capabilities.hotkeyWarning ||
-        (capabilities.platform === 'darwin' && !capabilities.accessibilityTrusted)),
-  );
-
-  const isListening = hudPhase === 'listening';
-  const isProcessing = hudPhase === 'processing';
-  const hotkeyDisplay = formatAcceleratorForDisplay(settings.hotkey, platform);
-
-  const handleSidebarDictateClick = async () => {
-    if (isListening) {
-      await window.fisilda.stopDictation();
-    } else {
-      setActiveTab('dictate');
-      await window.fisilda.startStudioDictation();
-    }
-  };
-
+  if (!caps)
+    return (
+      <div className="loading" role="status">
+        Sözyaz{' '}
+        {failed ? (
+          <button className="btn" onClick={() => location.reload()}>
+            Tekrar dene / Retry
+          </button>
+        ) : (
+          '…'
+        )}
+      </div>
+    );
   return (
-    <div className="app-layout">
-      <aside className="sidebar" aria-label="Uygulama menüsü">
-        <div className="sidebar-top">
+    <Language.Provider value={settings.uiLanguage}>
+      <div className="layout">
+        <aside>
           <div className="brand">
-            <div className="brand-left">
-              <div className={`brand-mark ${isListening ? 'listening' : ''}`} aria-hidden="true">
-                <span />
-                <span />
-                <span />
-                <span />
-              </div>
-              <div>
-                <h1 className="brand-title">Fısılda</h1>
-                <p className="brand-sub">TR → EN Sesli Dikte</p>
-              </div>
-            </div>
-            <span className="offline-pill" title="%100 yerel ONNX çalışma — buluta veri gönderilmez">
-              <span className="offline-dot" />
-              Yerel
-            </span>
-          </div>
-
-          <span className="menu-section-label">Menü</span>
-
-          <nav className="sidebar-nav" aria-label="Ana bölümler">
-            <button
-              type="button"
-              id="nav-dictate"
-              className={`menu-item ${activeTab === 'dictate' ? 'active' : ''}`}
-              onClick={() => setActiveTab('dictate')}
-            >
-              <span className="menu-item-left">
-                <svg className="menu-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <rect x="7" y="2.5" width="6" height="10" rx="3" stroke="currentColor" strokeWidth="1.6" />
-                  <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0M10 15v2.5M7 17.5h6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                </svg>
-                <span>Dikte Stüdyosu</span>
-              </span>
-              {isListening && <span className="menu-status-dot warn" title="Kayıt devam ediyor" />}
-            </button>
-
-            <button
-              type="button"
-              id="nav-history"
-              className={`menu-item ${activeTab === 'history' ? 'active' : ''}`}
-              onClick={() => setActiveTab('history')}
-            >
-              <span className="menu-item-left">
-                <svg className="menu-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <circle cx="10" cy="10" r="7" stroke="currentColor" strokeWidth="1.6" />
-                  <path d="M10 6.2V10l2.6 1.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>Geçmiş</span>
-              </span>
-              <span className="menu-item-right">
-                {history.length > 0 && <span className="menu-badge">{history.length}</span>}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              id="nav-models"
-              className={`menu-item ${activeTab === 'models' ? 'active' : ''}`}
-              onClick={() => setActiveTab('models')}
-            >
-              <span className="menu-item-left">
-                <svg className="menu-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M3.5 6.5 10 3l6.5 3.5L10 10 3.5 6.5Z" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" />
-                  <path d="M3.5 10 10 13.5 16.5 10M3.5 13.5 10 17l6.5-3.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>Yerel Modeller</span>
-              </span>
-              <span className="menu-item-right">
-                {downloadingId ? (
-                  <span className="menu-badge">İnd…</span>
-                ) : (
-                  <span
-                    className={`menu-status-dot ${activeWhisperReady ? '' : 'warn'}`}
-                    title={activeWhisperReady ? 'Whisper modeli çevrimdışı hazır' : 'Model kurulumu gerekli'}
-                  />
-                )}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              id="nav-settings"
-              className={`menu-item ${activeTab === 'settings' ? 'active' : ''}`}
-              onClick={() => setActiveTab('settings')}
-            >
-              <span className="menu-item-left">
-                <svg className="menu-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                  <path d="M4 6h12M4 10h12M4 14h12" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-                  <circle cx="7.5" cy="6" r="1.8" fill="var(--bg-sidebar)" stroke="currentColor" strokeWidth="1.5" />
-                  <circle cx="12.5" cy="10" r="1.8" fill="var(--bg-sidebar)" stroke="currentColor" strokeWidth="1.5" />
-                  <circle cx="8.5" cy="14" r="1.8" fill="var(--bg-sidebar)" stroke="currentColor" strokeWidth="1.5" />
-                </svg>
-                <span>Kısayollar ve Sistem</span>
-              </span>
-              {hasSystemWarning && (
-                <span className="menu-status-dot warn" title="Kısayol veya sistem izni kontrolü gerekli" />
-              )}
-            </button>
-          </nav>
-        </div>
-
-        <div className="sidebar-dock" aria-label="Hızlı dikte kontrolleri">
-          <div className="dock-header">
-            <span className="dock-label">Aktif Mod</span>
-            <span className="model-meta">
-              {formatAcceleratorForDisplay(settings.modeSwitchHotkey, platform)}
-            </span>
-          </div>
-
-          <div className="dock-mode-toggle" role="group" aria-label="Hızlı mod seçimi">
-            <button
-              type="button"
-              className={`dock-mode-btn tr ${settings.mode === 'tr-to-en' ? 'active' : ''}`}
-              onClick={() => void handleUpdateSettings({ mode: 'tr-to-en' })}
-            >
-              TR → EN
-            </button>
-            <button
-              type="button"
-              className={`dock-mode-btn ${settings.mode === 'same-language' ? 'active' : ''}`}
-              onClick={() => void handleUpdateSettings({ mode: 'same-language' })}
-            >
-              Aynı Dil
-            </button>
-          </div>
-
-          {settings.mode === 'same-language' && (
-            <div className="dock-sublang" role="group" aria-label="Konuşulan dil">
-              {(
-                [
-                  ['turkish', 'TR'],
-                  ['english', 'EN'],
-                  ['auto', 'Oto'],
-                ] as const
-              ).map(([lang, label]) => (
-                <button
-                  key={lang}
-                  type="button"
-                  className={`dock-sublang-btn ${
-                    settings.sameLanguageSource === lang ? 'active' : ''
-                  }`}
-                  onClick={() => void handleUpdateSettings({ sameLanguageSource: lang })}
-                >
-                  {label}
-                </button>
+            <span className="mark" aria-hidden="true">
+              {[10, 20, 27, 17, 9].map((h) => (
+                <i key={h} style={{ height: h }} />
               ))}
-            </div>
-          )}
-
-          <div className="dock-hotkey-row">
-            <span>Genel Kısayol</span>
-            <span className="kbd">{hotkeyDisplay}</span>
+            </span>
+            Sözyaz
           </div>
-
-          <div className="dock-cta-group">
-            <button
-              type="button"
-              id="sidebar-dictate-btn"
-              className={`btn btn-sm ${isListening ? 'btn-danger' : 'btn-primary'}`}
-              disabled={isProcessing || (!activeWhisperReady && !isListening)}
-              onClick={() => void handleSidebarDictateClick()}
-            >
-              {isListening
-                ? 'Bitir ve Yazdır'
-                : isProcessing
-                  ? 'İşleniyor…'
-                  : 'Stüdyoda Dikte Et'}
-            </button>
-            {isListening && (
+          <nav aria-label={t('Ana menü', 'Navigation')}>
+            {tabs.map((tab, i) => (
               <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void window.fisilda.cancelDictation()}
-                title="Dikteyi iptal et (Esc)"
+                key={tab}
+                id={'nav-' + tab}
+                aria-current={active === tab ? 'page' : undefined}
+                onClick={() => setActive(tab)}
+                title={labels[tab] + ' · ' + (caps.platform === 'darwin' ? '⌘' : 'Ctrl+') + (i + 1)}
               >
-                ✕
+                <Icon name={tab} />
+                {labels[tab]}
+                {tab === 'history' && history.length > 0 && <small>{history.length}</small>}
+                {tab === 'models' && (!ready || downloading) && <i className="dot warn" />}
+                {tab === 'dictate' && busy && <i className="dot live" />}
               </button>
+            ))}
+          </nav>
+          <div className="side-bottom">
+            <div className="side-info">
+              <div className="eyebrow">{t('Kısayollar', 'Shortcuts')}</div>
+              <button onClick={() => setActive('settings')}>
+                {t('Dikte', 'Dictate')} <kbd>{hotkey(settings.hotkey)}</kbd>
+              </button>
+              <button onClick={() => setActive('settings')}>
+                {t('Mod', 'Mode')} <kbd>{hotkey(settings.modeSwitchHotkey)}</kbd>
+              </button>
+            </div>
+            <div className="side-footer">
+              <span>Ege Berk</span>
+              <div
+                className="segmented mini"
+                role="group"
+                aria-label="Arayüz dili / Interface language"
+              >
+                {(['tr', 'en'] as const).map((lang) => (
+                  <button
+                    key={lang}
+                    lang={lang}
+                    aria-pressed={settings.uiLanguage === lang}
+                    aria-label={lang === 'tr' ? 'Türkçe' : 'English'}
+                    onClick={() => void update({ uiLanguage: lang })}
+                  >
+                    {lang.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </aside>
+        <main>
+          <div className="inner">
+            {notice && (
+              <div className="banner" role="alert">
+                {notice}
+                <button
+                  className="flat"
+                  aria-label={t('Kapat', 'Dismiss')}
+                  onClick={() => setNotice('')}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            )}
+            {busy && active !== 'dictate' && (
+              <div className="banner" role="status">
+                {listening ? t('Dinleniyor…', 'Listening…') : t('İşleniyor…', 'Processing…')}
+                <div className="row">
+                  <button className="btn" onClick={() => void api.cancelDictation()}>
+                    {t('İptal', 'Cancel')}
+                  </button>
+                  {listening && (
+                    <button className="btn primary" onClick={() => void api.stopDictation()}>
+                      {t('Bitir', 'Finish')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+            {active === 'dictate' && (
+              <DictateStudio
+                {...{ settings, draft, setDraft, result, phase, startedAt, update, caps, ready }}
+                llmReady={models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel)}
+                model={whisper?.name ?? 'Whisper'}
+                downloading={!!downloading}
+                open={setActive}
+                forget={() => setResult(null)}
+              />
+            )}
+            {active === 'history' && (
+              <HistoryList
+                entries={history}
+                save={settings.saveHistory}
+                insert={(text) => {
+                  setDraft((prev) => appendTake(prev, text, true));
+                  setActive('dictate');
+                }}
+                remove={async (id) => {
+                  await api.deleteHistoryItem(id);
+                  if (result?.entry?.id === id) setResult(null);
+                }}
+                clear={async () => {
+                  await api.clearHistory();
+                  setResult(null);
+                }}
+              />
+            )}
+            {active === 'models' && (
+              <ModelManager
+                {...{ models, downloading, progress, download, caps, settings, update, busy }}
+                remove={async (id) => setModels(await api.deleteModel(id))}
+              />
+            )}
+            {active === 'settings' && (
+              <SettingsPanel
+                busy={busy}
+                settings={settings}
+                capabilities={caps}
+                onUpdateSettings={update}
+                onRefreshCapabilities={refresh}
+                onResetSettings={async () => {
+                  await api.resetSettings();
+                }}
+              />
             )}
           </div>
-        </div>
-      </aside>
-
-      <main className="workspace">
-        <div className="workspace-inner">
-          {!activeWhisperReady && activeTab !== 'models' && (
-            <div className="setup-banner">
-              <div className="setup-banner-text">
-                <strong>Çevrimdışı dikte için yerel bir Whisper modeli indirin</strong>
-                <span>
-                  Önerilen: İşlemci (CPU) üzerinde en iyi Türkçe → İngilizce konuşma çevirisi için Whisper Medium (~945 MB).
-                </span>
-              </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  disabled={Boolean(downloadingId)}
-                  onClick={() => {
-                    setActiveTab('models');
-                    void handleDownloadModel('onnx-community/whisper-medium-ONNX');
-                  }}
-                >
-                  {downloadingId ? 'İndiriliyor…' : 'Whisper Medium İndir'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setActiveTab('models')}
-                >
-                  Modellere Göz At
-                </button>
-              </div>
-            </div>
-          )}
-
-          {capabilities?.hotkeyWarning && activeTab !== 'settings' && (
-            <div className="setup-banner">
-              <div className="setup-banner-text">
-                <strong>Genel kısayol ayarı dikkat gerektiriyor</strong>
-                <span>{capabilities.hotkeyWarning}</span>
-              </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setActiveTab('settings')}
-              >
-                Kısayolları Düzenle
-              </button>
-            </div>
-          )}
-
-          {activeTab === 'dictate' && (
-            <DictateStudio
-              settings={settings}
-              platform={platform}
-              whisperReady={activeWhisperReady}
-              whisperModelName={activeWhisperModel?.name ?? 'Whisper Medium'}
-              llmReady={activeLlmReady}
-              hudPhase={hudPhase}
-              lastResult={lastResult}
-              statusNotice={statusNotice}
-              onDismissNotice={() => setStatusNotice(null)}
-              scratchpadText={scratchpadText}
-              onScratchpadChange={setScratchpadText}
-              onUpdateSettings={handleUpdateSettings}
-              onOpenModels={() => setActiveTab('models')}
-              onOpenSettings={() => setActiveTab('settings')}
-            />
-          )}
-
-          {activeTab === 'models' && (
-            <ModelManager
-              models={models}
-              settings={settings}
-              cacheDir={capabilities?.modelsCacheDir ?? ''}
-              bundledDir={capabilities?.bundledModelsDir ?? ''}
-              downloadingId={downloadingId}
-              progressByModel={progressByModel}
-              errorMessage={modelError}
-              onDownload={handleDownloadModel}
-              onDelete={handleDeleteModel}
-              onActivate={handleActivateModel}
-            />
-          )}
-
-          {activeTab === 'settings' && (
-            <SettingsPanel
-              settings={settings}
-              capabilities={capabilities}
-              onUpdateSettings={handleUpdateSettings}
-              onResetSettings={handleResetSettings}
-              onRefreshCapabilities={refreshCapabilities}
-            />
-          )}
-
-          {activeTab === 'history' && (
-            <HistoryList
-              entries={history}
-              onInsertToScratchpad={(text) => {
-                setScratchpadText((prev) => (prev.trim() ? `${prev.trimEnd()}\n${text}` : text));
-                setActiveTab('dictate');
-              }}
-              onDelete={async (id) => {
-                const updated = await window.fisilda.deleteHistoryItem(id);
-                setHistory(updated);
-              }}
-              onClearAll={async () => {
-                const updated = await window.fisilda.clearHistory();
-                setHistory(updated);
-              }}
-            />
-          )}
-        </div>
-      </main>
-    </div>
+        </main>
+      </div>
+    </Language.Provider>
   );
-};
+}

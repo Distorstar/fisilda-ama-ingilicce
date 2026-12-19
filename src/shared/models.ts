@@ -4,7 +4,7 @@ export const MODEL_SPECS: ModelSpec[] = [
   {
     id: 'onnx-community/whisper-medium-ONNX',
     kind: 'whisper',
-    name: 'Whisper Medium (Gömülü · En İyi TR → EN)',
+    name: 'Whisper Medium',
     subtitle: 'ONNX · q8 nicemlenmiş',
     approxSizeMb: 945,
     recommended: true,
@@ -12,13 +12,13 @@ export const MODEL_SPECS: ModelSpec[] = [
       encoder_model: 'q8',
       decoder_model_merged: 'q8',
     },
-    description:
-      'Her Fısılda kurulumunda gömülü gelir; ek indirme gerektirmeden anında çevrimdışı Türkçe → İngilizce konuşma çevirisi yapar. Deyimleri, birleşik cümleleri ve karışık teknik terimleri yüksek doğrulukla çevirir.',
+    description: 'Türkçe konuşmayı İngilizceye çevirmek için önerilen model.',
+    descriptionEn: 'Recommended for translating Turkish speech into English.',
   },
   {
     id: 'onnx-community/whisper-small',
     kind: 'whisper',
-    name: 'Whisper Small (Hafif)',
+    name: 'Whisper Small',
     subtitle: 'ONNX · fp32 kodlayıcı + q8 çözücü',
     approxSizeMb: 485,
     recommended: false,
@@ -26,13 +26,13 @@ export const MODEL_SPECS: ModelSpec[] = [
       encoder_model: 'fp32',
       decoder_model_merged: 'q8',
     },
-    description:
-      'Düşük RAM’li bilgisayarlarda hızın çeviri inceliğinden daha önemli olduğu durumlar için daha küçük ve hızlı çok dilli Whisper modeli.',
+    description: 'Daha az bellek kullanan, çok dilli bir seçenek.',
+    descriptionEn: 'A multilingual option that uses less memory.',
   },
   {
     id: 'onnx-community/whisper-base',
     kind: 'whisper',
-    name: 'Whisper Base (Çok Hızlı)',
+    name: 'Whisper Base',
     subtitle: 'ONNX · fp32 kodlayıcı + q8 çözücü',
     approxSizeMb: 130,
     recommended: false,
@@ -40,30 +40,30 @@ export const MODEL_SPECS: ModelSpec[] = [
       encoder_model: 'fp32',
       decoder_model_merged: 'q8',
     },
-    description:
-      'Eski dizüstü bilgisayarlarda anında tepki veren ultra hafif çok dilli Whisper modeli. Türkçe → İngilizce konuşma çevirisini destekler.',
+    description: 'Hız öncelikliyse deneyin. Teknik terimlerde doğruluk düşebilir.',
+    descriptionEn: 'Best for speed. Accuracy may drop on technical terms.',
   },
   {
     id: 'onnx-community/Qwen2.5-0.5B-Instruct',
     kind: 'llm',
-    name: 'Qwen 2.5 0.5B Instruct (İsteğe Bağlı)',
+    name: 'Qwen 2.5 · 0.5B',
     subtitle: 'ONNX · q4 nicemlenmiş',
     approxSizeMb: 750,
     recommended: true,
     dtype: 'q4',
-    description:
-      'Dolgu kelimeleri temizlemek, ince düzeltmeleri birleştirmek ve çevrilen Türkçe → İngilizce cümleleri akıcılaştırmak için isteğe bağlı yerel yapay zekâ editörü.',
+    description: 'Kurallardan sonra kısa metinleri düzenler. İşlem süresi uzayabilir.',
+    descriptionEn: 'Polishes short texts after rule-based cleanup. May increase processing time.',
   },
   {
     id: 'onnx-community/Qwen2.5-1.5B-Instruct',
     kind: 'llm',
-    name: 'Qwen 2.5 1.5B Instruct (Gelişmiş Akıcılık)',
+    name: 'Qwen 2.5 · 1.5B',
     subtitle: 'ONNX · q4 nicemlenmiş',
     approxSizeMb: 1705,
     recommended: false,
     dtype: 'q4',
-    description:
-      'Uzun paragrafları ve çok cümleli karmaşık konuşma içi düzeltmeleri %100 çevrimdışı olarak yeniden düzenleyen daha güçlü yerel dil modeli.',
+    description: 'Daha fazla bellek kullanır. Düzenlenen metnin anlamını kontrol edin.',
+    descriptionEn: 'Uses more memory. Review edits to make sure the meaning is intact.',
   },
 ];
 

@@ -5,15 +5,17 @@ import { BrowserWindow, app, screen, type NativeImage } from 'electron';
 export function rendererUrl(hud: boolean): string {
   const dev = !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
   const file = hud ? 'hud.html' : 'index.html';
-  return dev ? new URL(file, dev).href : pathToFileURL(path.join(__dirname, '../renderer', file)).href;
+  return dev
+    ? new URL(file, dev).href
+    : pathToFileURL(path.join(__dirname, '../renderer', file)).href;
 }
 
 function loadRenderer(win: BrowserWindow, hud: boolean) {
   const contents = win.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  contents.on('will-navigate', event => event.preventDefault());
-  contents.on('will-frame-navigate', event => event.preventDefault());
-  contents.on('will-attach-webview', event => event.preventDefault());
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('will-frame-navigate', (event) => event.preventDefault());
+  contents.on('will-attach-webview', (event) => event.preventDefault());
   void win.loadURL(rendererUrl(hud));
 }
 
@@ -27,8 +29,8 @@ export function createMainWindow(icon?: NativeImage): BrowserWindow {
     minWidth: 780,
     minHeight: 580,
     show: false,
-    backgroundColor: '#131312',
-    title: 'Fısılda — Çevrimdışı Türkçe → İngilizce Sesli Dikte',
+    backgroundColor: '#101317',
+    title: 'Sözyaz',
     icon,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),

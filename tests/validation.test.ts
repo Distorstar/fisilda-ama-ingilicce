@@ -4,16 +4,23 @@ import { DEFAULT_SETTINGS } from '../src/shared/types';
 
 describe('Girdi denetimi', () => {
   it.each([
-    { hotkey: 'A' }, { hotkey: 'Ctrl+Alt+M' }, { modeSwitchHotkey: 'Alt+Shift' },
-    { mode: 'translate' }, { whisperModel: DEFAULT_SETTINGS.cleanupLlmModel },
-    { autoPaste: 1 }, { unknown: true }, { microphoneDeviceId: 'x'.repeat(513) }, null,
-  ])('desteklenmeyen ayarı reddeder %j', patch => {
+    { hotkey: 'A' },
+    { hotkey: 'Ctrl+Alt+M' },
+    { modeSwitchHotkey: 'Alt+Shift' },
+    { mode: 'translate' },
+    { whisperModel: DEFAULT_SETTINGS.cleanupLlmModel },
+    { autoPaste: 1 },
+    { unknown: true },
+    { microphoneDeviceId: 'x'.repeat(513) },
+    null,
+  ])('desteklenmeyen ayarı reddeder %j', (patch) => {
     expect(() => readSettings(patch)).toThrow();
   });
 
   it('bozuk kayıtlar geçerli tercihleri sıfırlamaz', () => {
-    expect(readSettings({saveHistory: false, whisperModel: 'unknown'}, DEFAULT_SETTINGS, false))
-      .toEqual({ ...DEFAULT_SETTINGS, saveHistory: false });
+    expect(
+      readSettings({ saveHistory: false, whisperModel: 'unknown' }, DEFAULT_SETTINGS, false),
+    ).toEqual({ ...DEFAULT_SETTINGS, saveHistory: false });
     expect(validHistory(null)).toBe(false);
     expect(validHistory({ finalText: 'x' })).toBe(false);
   });

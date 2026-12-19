@@ -12,8 +12,7 @@ export type WhisperModelId =
   | 'onnx-community/whisper-medium-ONNX';
 
 export type CleanupLlmModelId =
-  | 'onnx-community/Qwen2.5-0.5B-Instruct'
-  | 'onnx-community/Qwen2.5-1.5B-Instruct';
+  'onnx-community/Qwen2.5-0.5B-Instruct' | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
 export type ModelId = WhisperModelId | CleanupLlmModelId;
 
@@ -22,7 +21,10 @@ export type ModelKind = 'whisper' | 'llm';
 export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
 
 export type UiLanguage = 'tr' | 'en';
-export interface Term { heard: string; written: string }
+export interface Term {
+  heard: string;
+  written: string;
+}
 
 export interface AppSettings {
   uiLanguage: UiLanguage;
@@ -65,6 +67,7 @@ export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 
 export type DictationSource = 'hotkey' | 'studio-test';
 
 export interface HudPayload {
+  startedAt?: number;
   uiLanguage: UiLanguage;
   phase: HudPhase;
   mode: DictationMode;
@@ -88,6 +91,7 @@ export interface ModelSpec {
   recommended: boolean;
   dtype: DtypeConfig;
   description: string;
+  descriptionEn: string;
 }
 
 export interface ModelStatus extends ModelSpec {
@@ -171,7 +175,7 @@ export interface CleanupPreviewResult {
   durationMs: number;
 }
 
-export interface FisildaApi {
+export interface SozyazApi {
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   resetSettings: () => Promise<AppSettings>;
@@ -196,6 +200,9 @@ export interface FisildaApi {
     spokenLanguage?: SpokenLanguage,
   ) => Promise<CleanupPreviewResult>;
 
+  onLevels: (listener: (levels: number[]) => void) => () => void;
+  reportLevels: (id: string, levels: number[]) => Promise<void>;
+
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
   reportHudError: (message: string, source: DictationSource, id: string) => Promise<void>;
@@ -203,7 +210,9 @@ export interface FisildaApi {
   onHudStartRecording: (
     listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
   ) => () => void;
-  onHudStopRecording: (listener: (payload: { source: DictationSource; id: string }) => void) => () => void;
+  onHudStopRecording: (
+    listener: (payload: { source: DictationSource; id: string }) => void,
+  ) => () => void;
   onHudCancelRecording: (listener: () => void) => () => void;
 
   // Studio live listeners

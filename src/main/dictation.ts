@@ -22,7 +22,10 @@ export class Dictation {
 }
 
 export function audioSamples(samples: unknown): Float32Array {
-  check(samples instanceof Float32Array && samples.length <= MAX_SECONDS * 16000 &&
-    samples.every(Number.isFinite));
+  check(
+    samples instanceof Float32Array &&
+      samples.length <= MAX_SECONDS * 16000 &&
+      samples.every(Number.isFinite),
+  );
   return samples;
 }

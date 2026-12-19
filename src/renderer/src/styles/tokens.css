@@ -1,41 +1,17 @@
 :root {
-  --bg-canvas: #131312;
-  --bg-sidebar: #171715;
-  --bg-surface: #1c1c1a;
-  --bg-elevated: #232320;
-  --bg-interactive: #2c2c28;
-  --bg-inset: #0f0f0e;
-
-  --border-subtle: #2b2b27;
-  --border-strong: #3c3c36;
-  --border-highlight: rgba(255, 255, 255, 0.048);
-
-  --text-primary: #f4f3ed;
-  --text-secondary: #b9b6aa;
-  --text-muted: #858278;
-
-  --accent-terracotta: #e05a3a;
-  --accent-terracotta-hover: #ea6b4c;
-  --accent-terracotta-soft: rgba(224, 90, 58, 0.14);
-  --accent-terracotta-border: rgba(224, 90, 58, 0.36);
-
-  --accent-sage: #4e9f76;
-  --accent-sage-soft: rgba(78, 159, 118, 0.14);
-  --accent-sage-border: rgba(78, 159, 118, 0.32);
-
-  --accent-amber: #d4943a;
-  --accent-amber-soft: rgba(212, 148, 58, 0.14);
-  --accent-amber-border: rgba(212, 148, 58, 0.36);
-
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-
-  --radius-xs: 6px;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-pill: 999px;
-
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.24), inset 0 1px 0 var(--border-highlight);
-  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--border-highlight);
+  color-scheme: dark;
+  --canvas: #101317;
+  --sidebar: #161a20;
+  --surface: #191e25;
+  --field: #12171d;
+  --line: #2b333d;
+  --hover: #252d37;
+  --text: #f1f5fa;
+  --muted: #a4b0bf;
+  --mint: #82ead0;
+  --mint-low: #203b38;
+  --warning: #ffc47e;
+  --red: #ff979d;
+  --font:
+    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 }
