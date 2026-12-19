@@ -21,7 +21,13 @@ export type ModelKind = 'whisper' | 'llm';
 
 export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
 
+export type UiLanguage = 'tr' | 'en';
+export interface Term { heard: string; written: string }
+
 export interface AppSettings {
+  uiLanguage: UiLanguage;
+  terms: Term[];
+  paragraph: boolean;
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;
   cleanupTier: CleanupTier;
@@ -37,6 +43,9 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  uiLanguage: 'tr',
+  terms: [],
+  paragraph: false,
   mode: 'tr-to-en',
   sameLanguageSource: 'turkish',
   cleanupTier: 'rules-only',
@@ -56,6 +65,7 @@ export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 
 export type DictationSource = 'hotkey' | 'studio-test';
 
 export interface HudPayload {
+  uiLanguage: UiLanguage;
   phase: HudPhase;
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;

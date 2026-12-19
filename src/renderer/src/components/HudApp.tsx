@@ -16,6 +16,7 @@ export const HudApp: React.FC = () => {
 
   const [hudState, setHudState] = useState<HudPayload>({
     phase: 'idle',
+    uiLanguage: 'tr',
     mode: 'tr-to-en',
     sameLanguageSource: 'turkish',
     locked: false,

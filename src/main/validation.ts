@@ -23,6 +23,11 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
 
 const bool = (v: unknown) => typeof v === 'boolean';
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  uiLanguage: v => v === 'tr' || v === 'en',
+  paragraph: bool,
+  terms: v => Array.isArray(v) && v.length <= 100 &&
+    v.every(term => term && boundedText(term.heard, 80) && boundedText(term.written, 160) &&
+      term.heard.trim() && term.written.trim() && Object.keys(term).length === 2),
   mode: v => v === 'tr-to-en' || v === 'same-language',
   sameLanguageSource: v => v === 'turkish' || v === 'english' || v === 'auto',
   cleanupTier: v => v === 'rules-only' || v === 'rules-and-llm' || v === 'off',

@@ -1,3 +1,4 @@
+import { textFor, modeLabel, applyTerms } from '../shared/text';
 import { audioSamples, Dictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
@@ -51,6 +52,8 @@ let isProcessing = false;
 let lastDictationText: string | undefined;
 let hideHudTimer: ReturnType<typeof setTimeout> | null = null;
 
+function t(tr: string, en: string) { return textFor(store.getSettings().uiLanguage)(tr, en); }
+
 function clearHudTimer(): void {
   if (hideHudTimer) {
     clearTimeout(hideHudTimer);
@@ -83,6 +86,7 @@ function refreshTray(settings = store.getSettings()): void {
 function emitHudState(patch: Partial<HudPayload> & Pick<HudPayload, 'phase'>): void {
   const settings = recording?.settings ?? store.getSettings();
   const payload: HudPayload = {
+    uiLanguage: store.getSettings().uiLanguage,
     mode: settings.mode,
     sameLanguageSource: settings.sameLanguageSource,
     locked: isLocked,
@@ -137,7 +141,7 @@ function startRecording(
   if (isRecording || isProcessing) return;
   if (modelBusy || !hudWindow || hudWindow.isDestroyed() || hudWindow.webContents.isLoading()) {
     hotkeyManager.forceIdle();
-    emitHudState({ phase: 'error', message: 'Biraz bekleyin / Please wait' });
+    emitHudState({ phase: 'error', message: t('Hazırlanıyor, tekrar deneyin.', 'Getting ready. Please try again.') });
     return;
   }
   clearHudTimer();
@@ -172,7 +176,7 @@ function stopRecording(source?: DictationSource): void {
   isProcessing = true;
   hotkeyManager.setBusy(true);
 
-  emitHudState({ phase: 'processing', source: activeSource, message: 'Çevrimdışı çözümleniyor…' });
+  emitHudState({ phase: 'processing', source: activeSource, message: t('Yazıya çevriliyor…', 'Transcribing…') });
   sendToHud('hud:stop-recording', { source: activeSource, id: recording.id });
   refreshTray();
 }
@@ -237,14 +241,7 @@ async function applySettingsPatch(
   if (isRecording) {
     emitHudState({ phase: 'listening' });
   } else if (options.showModeHudToast && !isProcessing && hudWindow && !hudWindow.isDestroyed()) {
-    const modeToast =
-      updated.mode === 'tr-to-en'
-        ? 'Mod: Türkçe Konuş → İngilizce Yaz'
-        : updated.sameLanguageSource === 'turkish'
-          ? 'Mod: Aynı Dil (Türkçe)'
-          : updated.sameLanguageSource === 'english'
-            ? 'Mod: Aynı Dil (İngilizce)'
-            : 'Mod: Aynı Dil (Otomatik)';
+    const modeToast = modeLabel(updated);
     positionAndShowHud(hudWindow);
     emitHudState({
       phase: 'done',
@@ -405,13 +402,14 @@ function registerIpcHandlers(): void {
     ) => {
       checkPreview(payload);
       const settings = store.getSettings();
-      return mlService.testSmartCleanup(
+      const preview = await mlService.testSmartCleanup(
         payload.text,
         payload.mode,
         payload.useLlm,
         settings.cleanupLlmModel,
         payload.spokenLanguage ?? settings.sameLanguageSource,
       );
+      return { ...preview, finalText: applyTerms(preview.finalText, settings.terms) };
     },
   );
 
@@ -443,13 +441,14 @@ function registerIpcHandlers(): void {
       const pcm = audioSamples(payload.samples);
       const result = await mlService.transcribeAndClean(pcm, settings);
       if (recording !== job) return;
+      result.finalText = applyTerms(result.finalText, settings.terms);
 
       if (result.empty || !result.finalText.trim()) {
         refreshTray();
         emitHudState({
           phase: 'empty',
           source: payload.source,
-          message: 'Konuşma algılanmadı',
+          message: t('Konuşma algılanmadı', 'No speech detected'),
         });
         sendToMain('dictation:result', {
           finalText: '',
@@ -460,7 +459,7 @@ function registerIpcHandlers(): void {
           pasted: false,
           pasteMethod: 'none',
           source: payload.source,
-          emptyReason: 'Net bir konuşma algılanmadı — mikrofona biraz daha yakın konuşun veya Ctrl + Alt kısayolunu biraz daha uzun tutun.',
+          emptyReason: t('Ses algılanmadı. Mikrofonu kontrol edip tekrar deneyin.', 'No speech detected. Check your microphone and try again.'),
         } satisfies DictationCompletedEvent);
         scheduleHudHide(1600);
         return;
@@ -502,12 +501,10 @@ function registerIpcHandlers(): void {
       refreshTray();
 
       const wordCount = result.finalText.split(/\s+/).filter(Boolean).length;
-      const doneMessage =
-        pasteOutcome.method === 'studio-scratchpad'
-          ? `Stüdyoya eklendi · ${wordCount} kelime`
-          : pasteOutcome.pasted
-            ? `Yapıştırıldı · ${wordCount} kelime`
-            : `Kopyalandı · ${wordCount} kelime`;
+      const action = pasteOutcome.method === 'studio-scratchpad'
+        ? t('Stüdyoya eklendi', 'Added to studio')
+        : pasteOutcome.pasted ? t('Yapıştırıldı', 'Pasted') : t('Kopyalandı', 'Copied');
+      const doneMessage = action + ' · ' + wordCount + t(' kelime', wordCount === 1 ? ' word' : ' words');
 
       emitHudState({
         phase: 'done',
@@ -533,7 +530,7 @@ function registerIpcHandlers(): void {
       scheduleHudHide(1600);
     } catch (error) {
       if (recording !== job) return;
-      const message = error instanceof Error ? error.message : String(error);
+      const message = t('Ses işlenemedi. Seçili modeli kontrol edin.', 'Could not process audio. Check the selected model.');
       emitHudState({
         phase: 'error',
         source: payload.source,

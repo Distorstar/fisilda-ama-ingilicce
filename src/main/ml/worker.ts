@@ -238,7 +238,7 @@ async function runLlmPolish(
   llmCacheDir = cacheDir,
 ): Promise<{ text: string; usedLlm: boolean }> {
   const wordCount = draftText.split(/\s+/).filter(Boolean).length;
-  if (wordCount < 2) {
+  if (wordCount < 2 || draftText.length > 700) {
     return { text: draftText, usedLlm: false };
   }
 
