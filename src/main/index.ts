@@ -41,13 +41,13 @@ import {
 
 // Keep the old profile in place on upgrades. Copying it would duplicate
 // transcripts and potentially gigabytes of local model weights.
-const legacyProfile = path.join(app.getPath('appData'), 'Fisilda');
-if (
-  app.isPackaged &&
-  existsSync(legacyProfile) &&
-  !existsSync(path.join(app.getPath('userData'), 'settings.json'))
-) {
-  app.setPath('userData', legacyProfile);
+if (app.isPackaged) {
+  // Electron may not expose appData before the first launch creates it.
+  const profile = app.getPath('userData');
+  const legacyProfile = path.join(path.dirname(profile), 'Fisilda');
+  if (existsSync(legacyProfile) && !existsSync(path.join(profile, 'settings.json'))) {
+    app.setPath('userData', legacyProfile);
+  }
 }
 app.setName('Sözyaz');
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
