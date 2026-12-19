@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel, applyTerms } from '../shared/text';
 import { audioSamples, Dictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
@@ -39,17 +39,20 @@ import {
   rendererUrl,
 } from './windows';
 
-// Keep the old profile in place on upgrades. Copying it would duplicate
-// transcripts and potentially gigabytes of local model weights.
-if (app.isPackaged) {
-  // Electron may not expose appData before the first launch creates it.
-  const profile = app.getPath('userData');
-  const legacyProfile = path.join(path.dirname(profile), 'Fisilda');
-  if (existsSync(legacyProfile) && !existsSync(path.join(profile, 'settings.json'))) {
-    app.setPath('userData', legacyProfile);
-  }
-}
+// On a fresh Linux account Electron may initially return its shared Chromium
+// fallback. Pick a private profile before Chromium opens the session.
 app.setName('Sözyaz');
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const root = path.dirname(app.getPath('userData'));
+  const profile = path.join(root, app.isPackaged ? 'Sözyaz' : 'Sözyaz Dev');
+  const legacy = path.join(root, 'Fisilda');
+  const upgrade =
+    app.isPackaged && existsSync(legacy) && !existsSync(path.join(profile, 'settings.json'));
+  const userData = upgrade ? legacy : profile;
+  mkdirSync(userData, { recursive: true, mode: 0o700 });
+  app.setPath('userData', userData);
+}
+
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
 
 let mainWindow: BrowserWindow | null = null;
