@@ -1,4 +1,17 @@
-# Sözyaz 0.3.0 · Denetim notları
+# Sözyaz 0.4.0 · Denetim notları
+
+20 Aralık 2026 · Başlangıç sürümü [476fd0d](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/476fd0d8a42c577876b48d10f58d3640ae07c410)
+
+## Dikte, çeviri ve uygulama profilleri
+
+- Uygulama kimliği yalnızca dikte, mod kısayolu ve kullanıcının başlattığı algılama işlemlerinde sorgulanır. Sürekli izleme yapılmaz. Eşleştirme adları ve tercihler ayar dosyasındadır. Pencere veya işlem numaraları geçmişe yazılmaz.
+- Otomatik eşleştirme tam kimlik kullanır. Aynı programa iki profil bağlanamaz. Liste 40 profille sınırlıdır. Profil, genel geçmiş yasağını kaldıramaz. Stüdyoda başlatılan kayıt dış uygulamaya gönderilmez.
+- Tanınan hedef, pano yazılmadan ve yapıştırma tuşu gönderilmeden önce yeniden kontrol edilir. Windows ve X11’de pencere, macOS’te uygulama süreci karşılaştırılır. Sekme veya imleç değişimleri ve son denetimden hemen sonraki odak değişimleri her zaman saptanamaz.
+- OPUS-MT yalnızca kullanıcının indirme işlemi ile edinilir. Modelin dosyaları diğer isteğe bağlı modeller gibi yerel önbellekte tutulur. Çeviri sırasında uzaktan model yüklenmez. Türkçe döküm, geçmiş açıksa ham Whisper çıktısı olarak kaydedilir.
+- Sayı, olumsuzluk veya bazı teknik ifadelerde fark saptanırsa otomatik yapıştırma yerine stüdyoda inceleme sunulur. Kurallar tüm anlam kaymalarını yakalamaz. Örneğin “tablo” kelimesi bağlama göre İngilizceye “painting” olarak çevrilebilir. OPUS-MT yüklenemezse sesli dikte doğrudan Whisper çevirisine döner.
+- Linux’ta sanal mikrofonla ve yerel Whisper Medium ile OPUS-MT kullanılarak düzeltme, tekrar çeviri ve geri alma denendi. Hedef değişimi testinde uygulama kimliği taklit edildi. Windows ve macOS’te gerçek pencere seçimi ve tuş gönderimi ayrıca sınanmalı.
+
+## Sözyaz 0.3.0 · Önceki denetim
 
 20 Aralık 2026 · Başlangıç sürümü [894bb74](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/894bb74aabedb2db22209dd603f09f5f398cd10a)
 
