@@ -1,3 +1,4 @@
+import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -20,7 +21,7 @@ interface PendingCall {
   reject: (err: Error) => void;
 }
 
-export interface TranscribeAndCleanResult {
+export interface TranscribeAndCleanResult extends TranslationInfo {
   empty: boolean;
   rawWhisperText: string;
   stage1Text: string;
@@ -69,23 +70,33 @@ export class MlService extends EventEmitter {
       },
     });
 
-    worker.on('message', (msg: { type: string; requestId?: string; ok?: boolean; result?: unknown; error?: string; event?: DownloadProgressEvent }) => {
-      if (msg.type === 'download-progress' && msg.event) {
-        this.emit('download-progress', msg.event);
-        return;
-      }
-
-      if (msg.type === 'response' && msg.requestId) {
-        const entry = this.pending.get(msg.requestId);
-        if (!entry) return;
-        this.pending.delete(msg.requestId);
-        if (msg.ok) {
-          entry.resolve(msg.result);
-        } else {
-          entry.reject(new Error(msg.error || 'Unknown ML worker error'));
+    worker.on(
+      'message',
+      (msg: {
+        type: string;
+        requestId?: string;
+        ok?: boolean;
+        result?: unknown;
+        error?: string;
+        event?: DownloadProgressEvent;
+      }) => {
+        if (msg.type === 'download-progress' && msg.event) {
+          this.emit('download-progress', msg.event);
+          return;
         }
-      }
-    });
+
+        if (msg.type === 'response' && msg.requestId) {
+          const entry = this.pending.get(msg.requestId);
+          if (!entry) return;
+          this.pending.delete(msg.requestId);
+          if (msg.ok) {
+            entry.resolve(msg.result);
+          } else {
+            entry.reject(new Error(msg.error || 'Unknown ML worker error'));
+          }
+        }
+      },
+    );
 
     worker.on('error', (err) => {
       for (const [, entry] of this.pending) {
@@ -109,7 +120,10 @@ export class MlService extends EventEmitter {
     return worker;
   }
 
-  private callWorker<T>(payload: Record<string, unknown>, transferList?: ArrayBuffer[]): Promise<T> {
+  private callWorker<T>(
+    payload: Record<string, unknown>,
+    transferList?: ArrayBuffer[],
+  ): Promise<T> {
     const worker = this.ensureWorker();
     const requestId = `req-${++this.reqSeq}`;
     return new Promise<T>((resolve, reject) => {
@@ -192,7 +206,9 @@ export class MlService extends EventEmitter {
     }
   }
 
-  public async isModelDownloaded(modelId: ModelId): Promise<{ downloaded: boolean; downloadedAt?: string }> {
+  public async isModelDownloaded(
+    modelId: ModelId,
+  ): Promise<{ downloaded: boolean; downloadedAt?: string }> {
     const loc = await this.resolveModelLocation(modelId);
     return { downloaded: loc.downloaded, downloadedAt: loc.downloadedAt };
   }
@@ -207,7 +223,9 @@ export class MlService extends EventEmitter {
         const active =
           spec.kind === 'whisper'
             ? settings.whisperModel === spec.id
-            : settings.cleanupLlmModel === spec.id;
+            : spec.id === TRANSLATOR
+              ? settings.translation === 'source'
+              : settings.cleanupLlmModel === spec.id;
         return {
           ...spec,
           downloaded: loc.downloaded,
@@ -237,7 +255,7 @@ export class MlService extends EventEmitter {
     if (!loc.downloaded) return;
     const target = this.getModelDir(this.cacheDir, modelId);
     const root = await fs.realpath(this.cacheDir);
-    if (await fs.realpath(target) !== this.getModelDir(root, modelId)) {
+    if ((await fs.realpath(target)) !== this.getModelDir(root, modelId)) {
       throw new Error('Invalid model directory');
     }
     await this.callWorker({ type: 'unload-model', modelId });
@@ -251,6 +269,12 @@ export class MlService extends EventEmitter {
     if (loc.downloaded && loc.cacheRootDir) {
       await this.callWorker({ type: 'load-model', modelId: id, modelCacheDir: loc.cacheRootDir });
     }
+  }
+
+  private async translationOptions(settings: AppSettings) {
+    if (settings.mode !== 'tr-to-en' || settings.translation === 'direct') return {};
+    const loc = await this.resolveModelLocation(TRANSLATOR);
+    return { translation: settings.translation, translationCacheDir: loc.cacheRootDir };
   }
 
   public async transcribeAndClean(
@@ -289,6 +313,7 @@ export class MlService extends EventEmitter {
     const result = await this.callWorker<Omit<TranscribeAndCleanResult, 'trimmedDurationMs'>>(
       {
         type: 'transcribe-and-clean',
+        ...(await this.translationOptions(settings)),
         samplesBuffer: transferBuffer,
         lowEnergy,
         mode: settings.mode,
@@ -322,6 +347,7 @@ export class MlService extends EventEmitter {
     const llmLoc = await this.resolveModelLocation(cleanupLlmModel);
     return this.callWorker<CleanupPreviewResult>({
       type: 'test-cleanup',
+      ...(await this.translationOptions({ ...settings, mode })),
       tone: settings.tone,
       selfCorrections: settings.selfCorrections,
       cleanupTier: settings.cleanupTier,

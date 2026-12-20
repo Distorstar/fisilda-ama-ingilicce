@@ -117,7 +117,20 @@ export function App() {
           setNotice(r.emptyReason ?? '');
           return;
         }
-        setNotice('');
+        const translate = textFor(current.current.uiLanguage);
+        setNotice(
+          r.needsReview
+            ? translate(
+                'Çeviride bir ayrıntı değişmiş olabilir. Yapıştırmadan önce son dikteyi kontrol edin.',
+                'A detail may have changed in translation. Review the last dictation before pasting.',
+              )
+            : r.directFallback
+              ? translate(
+                  'OPUS-MT kullanılamadı. Whisper doğrudan çevirdi.',
+                  'OPUS-MT was unavailable. Whisper translated directly.',
+                )
+              : '',
+        );
         setResult(r);
         if (r.source === 'studio-test' || r.pasteMethod === 'studio-scratchpad') {
           setDraft((prev) => appendTake(prev, r.finalText, current.current.paragraph));
@@ -271,6 +284,7 @@ export function App() {
             {active === 'dictate' && (
               <DictateStudio
                 {...{ settings, draft, setDraft, result, phase, startedAt, update, caps, ready }}
+                translatorReady={models.some((m) => m.kind === 'translation' && m.downloaded)}
                 llmReady={models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel)}
                 model={whisper?.name ?? 'Whisper'}
                 downloading={!!downloading}

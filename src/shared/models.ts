@@ -1,3 +1,4 @@
+import { TRANSLATOR } from './types';
 import type { CleanupLlmModelId, ModelId, ModelSpec, WhisperModelId } from './types';
 
 export const MODEL_SPECS: ModelSpec[] = [
@@ -42,6 +43,19 @@ export const MODEL_SPECS: ModelSpec[] = [
     },
     description: 'Hız öncelikliyse deneyin. Teknik terimlerde doğruluk düşebilir.',
     descriptionEn: 'Best for speed. Accuracy may drop on technical terms.',
+  },
+  {
+    id: TRANSLATOR,
+    kind: 'translation',
+    name: 'OPUS-MT · TR → EN',
+    subtitle: 'Marian · ONNX q8',
+    approxSizeMb: 112,
+    recommended: true,
+    dtype: 'q8',
+    description:
+      'Önce Türkçe metni düzeltir, sonra İngilizceye çevirir. Sayıları ve tarihleri düzeltirken deneyin.',
+    descriptionEn:
+      'Clean up the Turkish transcript before translating. Try this when correcting dates or numbers as you speak.',
   },
   {
     id: 'onnx-community/Qwen2.5-0.5B-Instruct',

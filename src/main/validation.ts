@@ -33,6 +33,7 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
 const bool = (v: unknown) => typeof v === 'boolean';
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   uiLanguage: (v) => v === 'tr' || v === 'en',
+  translation: (v) => v === 'direct' || v === 'source',
   tone: (v) => v === 'natural' || v === 'prompt' || v === 'formal' || v === 'casual',
   selfCorrections: bool,
   paragraph: bool,

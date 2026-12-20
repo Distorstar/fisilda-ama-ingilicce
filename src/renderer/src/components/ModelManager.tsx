@@ -39,17 +39,21 @@ export function ModelManager({
     const selected =
       m.kind === 'whisper'
         ? m.id === settings.whisperModel
-        : m.id === settings.cleanupLlmModel && settings.cleanupTier === 'rules-and-llm';
+        : m.kind === 'translation'
+          ? settings.translation === 'source'
+          : m.id === settings.cleanupLlmModel && settings.cleanupTier === 'rules-and-llm';
     const active = selected && m.downloaded;
     const pct = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
     const activate = () =>
       update(
         m.kind === 'whisper'
           ? { whisperModel: m.id as AppSettings['whisperModel'] }
-          : {
-              cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
-              cleanupTier: 'rules-and-llm',
-            },
+          : m.kind === 'translation'
+            ? { translation: 'source' }
+            : {
+                cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
+                cleanupTier: 'rules-and-llm',
+              },
       );
     return (
       <div key={m.id} className="model">
@@ -79,6 +83,15 @@ export function ModelManager({
                 {t('Etkinleştir', 'Activate')}
               </button>
             )
+          )}
+          {active && m.kind === 'translation' && (
+            <button
+              className="btn"
+              disabled={disabled}
+              onClick={() => void update({ translation: 'direct' })}
+            >
+              {t('Doğrudan çeviriye dön', 'Use direct translation')}
+            </button>
           )}
           {m.downloaded &&
             !m.bundled &&
@@ -142,6 +155,10 @@ export function ModelManager({
       <section className="card">
         <h2>{t('Konuşma tanıma ve çeviri', 'Speech recognition and translation')}</h2>
         {models.filter((m) => m.kind === 'whisper').map(row)}
+      </section>
+      <section className="card">
+        <h2>{t('Önce Türkçe metni düzelt', 'Edit Turkish before translating')}</h2>
+        {models.filter((m) => m.kind === 'translation').map(row)}
       </section>
       <section className="card">
         <h2>{t('İsteğe bağlı metin düzenleme', 'Optional text editing')}</h2>

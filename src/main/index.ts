@@ -8,6 +8,7 @@ import { app, BrowserWindow, clipboard, ipcMain, session } from 'electron';
 import type { HotkeyAction } from '../shared/hotkeys';
 import {
   DEFAULT_SETTINGS,
+  TRANSLATOR,
   MAX_SECONDS,
   type AppSettings,
   type AppTabId,
@@ -389,6 +390,9 @@ function registerIpcHandlers(): void {
     changeModel(modelId, async () => {
       await mlService.deleteModel(modelId);
       const currentSettings = store.getSettings();
+      if (modelId === TRANSLATOR && currentSettings.translation === 'source') {
+        return mlService.listModels(await applySettingsPatch({ translation: 'direct' }));
+      }
       const modelsAfter = await mlService.listModels(currentSettings);
       if (
         currentSettings.cleanupLlmModel === modelId &&
@@ -569,7 +573,7 @@ function registerIpcHandlers(): void {
 
       // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
-      if (!job.studio && !mainWindow?.isFocused()) {
+      if (!result.needsReview && !job.studio && !mainWindow?.isFocused()) {
         try {
           pasteOutcome = await deliverText(
             result.finalText,
@@ -629,7 +633,7 @@ function registerIpcHandlers(): void {
       emitHudState({
         phase: 'done',
         source: payload.source,
-        message: doneMessage,
+        message: result.needsReview ? t('Stüdyoda kontrol edin', 'Review in Studio') : doneMessage,
         wordCount,
         usedLlm: result.usedLlm,
         durationMs: result.durationMs,
@@ -637,6 +641,9 @@ function registerIpcHandlers(): void {
 
       sendToMain('dictation:result', {
         entry: savedEntry,
+        correctedSource: result.correctedSource,
+        needsReview: result.needsReview,
+        directFallback: result.directFallback,
         finalText: result.finalText,
         rawWhisperText: result.rawWhisperText,
         stage1Text: result.stage1Text,
@@ -653,7 +660,7 @@ function registerIpcHandlers(): void {
           message: t('Metin geçmişe kaydedilemedi.', 'Unable to save history.'),
         });
       }
-      scheduleHudHide(1600);
+      scheduleHudHide(result.needsReview ? 4000 : 1600);
     } catch {
       if (recording !== job) return;
       const message = t(

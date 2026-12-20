@@ -1,3 +1,5 @@
+import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
+import { translateSource, reviewTranslation } from './translation';
 import { availableParallelism } from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs/promises';
@@ -7,6 +9,7 @@ import {
   pipeline,
   type AutomaticSpeechRecognitionPipeline,
   type TextGenerationPipeline,
+  type TranslationPipeline,
 } from '@huggingface/transformers';
 import { getModelSpec, isWhisperModel } from '../../shared/models';
 import type {
@@ -43,6 +46,8 @@ type WorkerRequest =
       lowEnergy: boolean;
       mode: DictationMode;
       tone: WritingStyle['tone'];
+      translation?: 'source';
+      translationCacheDir?: string;
       selfCorrections: boolean;
       sameLanguageSource: SpokenLanguage;
       cleanupTier: CleanupTier;
@@ -58,6 +63,8 @@ type WorkerRequest =
       text: string;
       mode: DictationMode;
       tone: WritingStyle['tone'];
+      translation?: 'source';
+      translationCacheDir?: string;
       selfCorrections: boolean;
       spokenLanguage?: SpokenLanguage;
       cleanupTier: CleanupTier;
@@ -90,6 +97,34 @@ let activeWhisperPipeline: AutomaticSpeechRecognitionPipeline | null = null;
 let activeLlmId: CleanupLlmModelId | null = null;
 let activeLlmCacheDir: string | null = null;
 let activeLlmPipeline: TextGenerationPipeline | null = null;
+
+let translator: TranslationPipeline | undefined;
+async function loadTranslator(root: string, report?: (evt: DownloadProgressEvent) => void) {
+  if (translator && !report) return translator;
+  const previous = env.allowRemoteModels;
+  env.allowRemoteModels = !!report;
+  try {
+    await translator?.dispose();
+    translator = undefined;
+    const model = await pipeline('translation', TRANSLATOR, {
+      local_files_only: !report,
+      cache_dir: root,
+      device: 'cpu',
+      dtype: 'q8',
+      session_options: {
+        intraOpNumThreads: Math.min(4, availableParallelism()),
+        interOpNumThreads: 1,
+      },
+      progress_callback: report
+        ? (event) => report({ ...event, modelId: TRANSLATOR } as DownloadProgressEvent)
+        : undefined,
+    });
+    translator = model;
+    return model;
+  } finally {
+    env.allowRemoteModels = previous;
+  }
+}
 
 let queue: Promise<void> = Promise.resolve();
 
@@ -318,7 +353,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     case 'download-model': {
       const report = createThrottledReporter(msg.modelId);
       try {
-        if (isWhisperModel(msg.modelId)) {
+        if (msg.modelId === TRANSLATOR) await loadTranslator(cacheDir, report);
+        else if (isWhisperModel(msg.modelId)) {
           await ensureWhisperLoaded(msg.modelId, true, cacheDir, report);
         } else {
           await ensureLlmLoaded(msg.modelId, true, cacheDir, report);
@@ -349,7 +385,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
 
     case 'load-model': {
       const targetDir = msg.modelCacheDir || cacheDir;
-      if (isWhisperModel(msg.modelId)) {
+      if (msg.modelId === TRANSLATOR) await loadTranslator(targetDir);
+      else if (isWhisperModel(msg.modelId)) {
         await ensureWhisperLoaded(msg.modelId, false, targetDir);
       } else {
         await ensureLlmLoaded(msg.modelId, false, targetDir);
@@ -358,6 +395,10 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     }
 
     case 'unload-model': {
+      if (msg.modelId === TRANSLATOR) {
+        await translator?.dispose();
+        translator = undefined;
+      }
       if (activeWhisperId === msg.modelId) {
         await disposeWhisper();
       }
@@ -367,112 +408,75 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       return { unloaded: true };
     }
 
+    case 'test-cleanup':
     case 'transcribe-and-clean': {
       const startedAt = Date.now();
-      const samples = new Float32Array(msg.samplesBuffer);
-      const asr = await ensureWhisperLoaded(
-        msg.whisperModel,
-        false,
-        msg.whisperCacheDir || cacheDir,
-      );
-
-      const whisperOptions: Record<string, unknown> = {
-        chunk_length_s: 30,
-        stride_length_s: 5,
-      };
-
-      if (msg.mode === 'tr-to-en') {
-        whisperOptions.language = 'turkish';
-        whisperOptions.task = 'translate';
-      } else {
-        whisperOptions.task = 'transcribe';
-        if (msg.sameLanguageSource !== 'auto') {
-          whisperOptions.language = msg.sameLanguageSource;
-        }
-      }
-
-      const rawOutput = (await asr(samples, whisperOptions)) as
-        { text?: string } | Array<{ text?: string }>;
-      const rawText = Array.isArray(rawOutput)
-        ? (rawOutput[0]?.text ?? '')
-        : (rawOutput?.text ?? '');
-      const rawWhisperText = rawText.trim();
-
-      if (!rawWhisperText || isKnownWhisperSilenceHallucination(rawWhisperText, msg.lowEnergy)) {
-        return {
-          empty: true,
-          rawWhisperText,
-          stage1Text: '',
-          finalText: '',
-          usedLlm: false,
-          durationMs: Date.now() - startedAt,
+      const info: TranslationInfo = {};
+      const fromAudio = msg.type === 'transcribe-and-clean';
+      const useSource =
+        msg.mode === 'tr-to-en' && msg.translation === 'source' && !!msg.translationCacheDir;
+      if (msg.translation === 'source' && !useSource) info.directFallback = true;
+      const spoken = fromAudio ? msg.sameLanguageSource : (msg.spokenLanguage ?? 'auto');
+      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : spoken;
+      const processText = msg.cleanupTier !== 'off';
+      const recognize = async (transcribeTurkish: boolean) => {
+        if (msg.type === 'test-cleanup') return msg.text;
+        const asr = await ensureWhisperLoaded(
+          msg.whisperModel,
+          false,
+          msg.whisperCacheDir || cacheDir,
+        );
+        const language = msg.mode === 'tr-to-en' ? 'turkish' : msg.sameLanguageSource;
+        const opts: Record<string, unknown> = {
+          chunk_length_s: 30,
+          stride_length_s: 5,
+          task: msg.mode === 'tr-to-en' && !transcribeTurkish ? 'translate' : 'transcribe',
         };
-      }
-
-      if (msg.cleanupTier === 'off') {
-        return {
-          empty: false,
-          rawWhisperText,
-          stage1Text: rawWhisperText,
-          finalText: rawWhisperText,
-          usedLlm: false,
-          durationMs: Date.now() - startedAt,
-        };
-      }
-
-      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : msg.sameLanguageSource;
-      const stage1Text = deterministicSmartCleanup(rawWhisperText, {
-        targetLanguage,
-        tone: msg.tone,
-        selfCorrections: msg.selfCorrections,
-      });
-
-      let finalText = stage1Text;
-      let usedLlm = false;
-
-      if (msg.cleanupTier === 'rules-and-llm' && msg.llmDownloaded && stage1Text) {
-        try {
-          const polished = await runLlmPolish(
-            stage1Text,
-            msg.mode,
-            msg.cleanupLlmModel,
-            msg,
-            msg.llmCacheDir || cacheDir,
-          );
-          finalText = polished.text;
-          usedLlm = polished.usedLlm;
-        } catch {
-          // Graceful fallback to Stage 1 deterministic cleanup
-          finalText = stage1Text;
-          usedLlm = false;
-        }
-      }
-
-      return {
-        empty: !finalText.trim(),
-        rawWhisperText,
-        stage1Text,
-        finalText,
-        usedLlm,
-        durationMs: Date.now() - startedAt,
+        if (language !== 'auto') opts.language = language;
+        const output = await asr(new Float32Array(msg.samplesBuffer), opts);
+        const raw = ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim();
+        return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
-    }
-
-    case 'test-cleanup': {
-      const startedAt = Date.now();
-      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : (msg.spokenLanguage ?? 'auto');
-      const stage1Text =
-        msg.cleanupTier === 'off'
-          ? msg.text
-          : deterministicSmartCleanup(msg.text, {
-              targetLanguage,
-              tone: msg.tone,
+      let rawWhisperText = await recognize(useSource);
+      let draft = rawWhisperText;
+      if (draft && useSource && msg.translationCacheDir) {
+        const source = processText
+          ? deterministicSmartCleanup(draft, {
+              targetLanguage: 'turkish',
               selfCorrections: msg.selfCorrections,
-            });
+            })
+          : draft;
+        try {
+          const model = await loadTranslator(msg.translationCacheDir);
+          draft = await translateSource(source, async (part) => {
+            const result = await model(part, { max_new_tokens: 300, do_sample: false });
+            return (result[0] as { translation_text: string }).translation_text;
+          });
+          info.correctedSource = source;
+          info.needsReview = reviewTranslation(source, draft);
+        } catch (error) {
+          if (!fromAudio) throw error;
+          // A missing or damaged optional model must never paste Turkish into an English prompt.
+          info.directFallback = true;
+          rawWhisperText = draft = await recognize(false);
+        }
+      }
+      const stage1Text = processText
+        ? deterministicSmartCleanup(draft, {
+            targetLanguage,
+            tone: msg.tone,
+            selfCorrections: msg.selfCorrections,
+          })
+        : draft;
       let finalText = stage1Text;
       let usedLlm = false;
-
-      if (msg.cleanupTier !== 'off' && msg.useLlm && msg.llmDownloaded && stage1Text) {
+      if (
+        msg.cleanupTier === 'rules-and-llm' &&
+        (fromAudio || msg.useLlm) &&
+        msg.llmDownloaded &&
+        stage1Text &&
+        !info.needsReview
+      ) {
         try {
           const polished = await runLlmPolish(
             stage1Text,
@@ -484,13 +488,12 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           finalText = polished.text;
           usedLlm = polished.usedLlm;
         } catch {
-          finalText = stage1Text;
-          usedLlm = false;
+          // Keep the local rules result if the optional editor fails.
         }
       }
-
       return {
-        rawInput: msg.text,
+        ...info,
+        ...(fromAudio ? { empty: !finalText.trim(), rawWhisperText } : { rawInput: msg.text }),
         stage1Text,
         finalText,
         usedLlm,

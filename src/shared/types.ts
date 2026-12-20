@@ -14,9 +14,10 @@ export type WhisperModelId =
 export type CleanupLlmModelId =
   'onnx-community/Qwen2.5-0.5B-Instruct' | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
-export type ModelId = WhisperModelId | CleanupLlmModelId;
+export const TRANSLATOR = 'Xenova/opus-mt-tr-en';
+export type ModelId = WhisperModelId | CleanupLlmModelId | typeof TRANSLATOR;
 
-export type ModelKind = 'whisper' | 'llm';
+export type ModelKind = 'whisper' | 'llm' | 'translation';
 
 export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
 
@@ -35,6 +36,7 @@ export interface WritingStyle {
 
 export interface AppSettings extends WritingStyle {
   uiLanguage: UiLanguage;
+  translation: 'direct' | 'source';
   terms: Term[];
   paragraph: boolean;
   mode: DictationMode;
@@ -56,6 +58,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tone: 'natural',
   selfCorrections: true,
   terms: [],
+  translation: 'direct',
   paragraph: false,
   mode: 'tr-to-en',
   sameLanguageSource: 'turkish',
@@ -163,7 +166,13 @@ export interface AudioSubmitPayload {
   source: DictationSource;
 }
 
-export interface DictationCompletedEvent {
+export interface TranslationInfo {
+  correctedSource?: string;
+  needsReview?: boolean;
+  directFallback?: boolean;
+}
+
+export interface DictationCompletedEvent extends TranslationInfo {
   entry?: HistoryEntry;
   finalText: string;
   rawWhisperText: string;
@@ -176,7 +185,7 @@ export interface DictationCompletedEvent {
   emptyReason?: string;
 }
 
-export interface CleanupPreviewResult {
+export interface CleanupPreviewResult extends TranslationInfo {
   rawInput: string;
   stage1Text: string;
   finalText: string;

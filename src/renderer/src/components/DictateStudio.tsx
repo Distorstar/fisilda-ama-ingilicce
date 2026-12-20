@@ -15,6 +15,7 @@ interface Props {
   settings: AppSettings;
   startedAt: number;
   llmReady: boolean;
+  translatorReady: boolean;
   phase: HudPayload['phase'];
   caps: SystemCapabilities;
   draft: string;
@@ -48,12 +49,14 @@ function Wave({ levels }: { levels: number[] | null }) {
   );
 }
 
-function Preview({ settings }: { settings: AppSettings }) {
+function Preview({ settings, source }: { settings: AppSettings; source: boolean }) {
   const t = useText();
   const [input, setInput] = useState(
-    settings.mode === 'tr-to-en'
-      ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
-      : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
+    source
+      ? 'Bu raporu üç değil beş maddede özetle.'
+      : settings.mode === 'tr-to-en'
+        ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
+        : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
   );
   const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
   const [running, setRunning] = useState(false);
@@ -61,10 +64,15 @@ function Preview({ settings }: { settings: AppSettings }) {
     <details className="preview">
       <summary>{t('Metin temizlemeyi dene', 'Test text cleanup')}</summary>
       <p>
-        {t(
-          'Örnek bir çıktıda kuralları ve sözlüğünüzü deneyin. Bu adım çeviri yapmaz.',
-          'Try the rules and your glossary on sample output. This step does not translate.',
-        )}
+        {source
+          ? t(
+              'Türkçe bir istem yazın ve İngilizce çevirisini deneyin.',
+              'Try a Turkish prompt and preview the English translation.',
+            )
+          : t(
+              'Örnek bir çıktıda kuralları ve sözlüğünüzü deneyin. Bu adım çeviri yapmaz.',
+              'Try the rules and your glossary on sample output. This step does not translate.',
+            )}
       </p>
       <form
         className="row"
@@ -102,7 +110,21 @@ function Preview({ settings }: { settings: AppSettings }) {
       </form>
       {preview && (
         <p role="status">
-          {preview.finalText} · {preview.usedLlm ? 'Qwen' : t('Kurallar', 'Rules')}
+          {preview.correctedSource && (
+            <>
+              {preview.correctedSource}
+              <br />
+            </>
+          )}
+          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.finalText} ·{' '}
+          {preview.usedLlm
+            ? 'Qwen'
+            : preview.correctedSource
+              ? 'OPUS-MT'
+              : settings.cleanupTier === 'off'
+                ? t('Ham', 'Raw')
+                : t('Kurallar', 'Rules')}
         </p>
       )}
     </details>
@@ -114,6 +136,7 @@ export function DictateStudio({
   phase,
   startedAt,
   llmReady,
+  translatorReady,
   caps,
   draft,
   setDraft,
@@ -346,7 +369,7 @@ export function DictateStudio({
       </section>
 
       {result && (
-        <details className="diff">
+        <details className="diff" key={result.rawWhisperText} open={result.needsReview}>
           <summary>
             {t('Son dikte', 'Last dictation')} ·{' '}
             {(result.durationMs / 1000).toLocaleString(settings.uiLanguage, {
@@ -355,8 +378,14 @@ export function DictateStudio({
             {t('sn', 's')}
           </summary>
           <p>
-            <b>Whisper</b> · {result.rawWhisperText}
+            <b>{result.correctedSource ? t('Türkçe • Whisper', 'Turkish • Whisper') : 'Whisper'}</b>{' '}
+            · {result.rawWhisperText}
           </p>
+          {result.correctedSource && result.correctedSource !== result.rawWhisperText && (
+            <p>
+              <b>{t('Düzeltilen metin', 'Corrected transcript')}</b> · {result.correctedSource}
+            </p>
+          )}
           <p>
             <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
           </p>
@@ -416,6 +445,33 @@ export function DictateStudio({
           <span className="switch" />
         </button>
       </div>
+      {translating && (
+        <div className="tools">
+          <label>
+            {t('Çeviri', 'Translation')}
+            <select
+              id="translation"
+              disabled={busy}
+              value={translatorReady ? settings.translation : 'direct'}
+              onChange={(e) =>
+                void update({ translation: e.target.value as AppSettings['translation'] })
+              }
+            >
+              <option value="direct">{t('Doğrudan · Whisper', 'Direct · Whisper')}</option>
+              {translatorReady && (
+                <option value="source">
+                  {t('Önce Türkçe · OPUS-MT', 'Turkish first · OPUS-MT')}
+                </option>
+              )}
+            </select>
+          </label>
+          {!translatorReady && (
+            <button className="link" onClick={() => open('models')}>
+              {t('Önce Türkçeyi düzelt · OPUS-MT', 'Edit Turkish first · OPUS-MT')}
+            </button>
+          )}
+        </div>
+      )}
       {settings.cleanupTier === 'rules-and-llm' && !llmReady && (
         <div className="banner">
           {t(
@@ -435,7 +491,10 @@ export function DictateStudio({
           : t('Metin geçmişi kapalı.', 'Text history is off.')}
       </p>
       <Preview
+        source={translating && translatorReady && settings.translation === 'source'}
         key={
+          settings.translation +
+          translatorReady +
           settings.mode +
           settings.sameLanguageSource +
           settings.cleanupTier +
