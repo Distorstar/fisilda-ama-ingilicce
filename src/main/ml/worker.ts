@@ -47,6 +47,7 @@ type WorkerRequest =
       samplesBuffer: ArrayBuffer;
       lowEnergy: boolean;
       voiceDetection?: boolean;
+      prefix?: string;
       mode: DictationMode;
       tone: WritingStyle['tone'];
       translation?: 'source';
@@ -480,7 +481,9 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         const raw = ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim();
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
-      let rawWhisperText = await recognize(useSource);
+      let rawWhisperText = [fromAudio ? msg.prefix : '', await recognize(useSource)]
+        .filter(Boolean)
+        .join(' ');
       let draft = rawWhisperText;
       if (draft && useSource && msg.translationCacheDir) {
         const source = processText

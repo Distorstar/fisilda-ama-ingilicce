@@ -1,3 +1,4 @@
+import { WarmMicrophone, cue } from '../audio/warm';
 import { textFor } from '../../../shared/text';
 import React, { useEffect, useRef, useState } from 'react';
 import type { HudPayload } from '../../../shared/types';
@@ -43,34 +44,48 @@ export const HudApp: React.FC = () => {
       }
     });
 
-    const unsubStart = window.sozyaz.onHudStartRecording(async ({ source, deviceId, id }) => {
-      const recorder = new AudioRecorder();
-      recorderRef.current = recorder;
-      setElapsedSec(0);
-      setBars(INITIAL_BARS);
-      stopTimer();
-      const started = Date.now();
-      timerRef.current = setInterval(() => {
-        setElapsedSec(Math.floor((Date.now() - started) / 1000));
-      }, 250);
-
-      try {
-        let lastUpdate = 0;
-        await recorder.start(deviceId, (nextBars) => {
-          setBars(nextBars);
-          if (performance.now() - lastUpdate >= 80) {
-            lastUpdate = performance.now();
-            void window.sozyaz.reportLevels(id, nextBars);
-          }
-        });
-      } catch (err) {
-        await recorder.cancel();
-        if (recorderRef.current !== recorder) return;
+    const warm = new WarmMicrophone();
+    const unsubWarm = window.sozyaz.onMicrophone((device) => warm.configure(device));
+    let endCue = false;
+    const unsubStart = window.sozyaz.onHudStartRecording(
+      async ({ source, deviceId, id, sounds, incremental }) => {
+        endCue = false;
+        const recorder = new AudioRecorder(
+          (device) => warm.acquire(device),
+          () => {
+            void window.sozyaz.reportReady(id);
+            endCue = sounds;
+            if (sounds) cue(true);
+          },
+          incremental ? (samples) => void window.sozyaz.reportChunk(id, samples) : undefined,
+        );
+        recorderRef.current = recorder;
+        setElapsedSec(0);
+        setBars(INITIAL_BARS);
         stopTimer();
-        const message = 'mic';
-        await window.sozyaz.reportHudError(message, source, id);
-      }
-    });
+        const started = Date.now();
+        timerRef.current = setInterval(() => {
+          setElapsedSec(Math.floor((Date.now() - started) / 1000));
+        }, 250);
+
+        try {
+          let lastUpdate = 0;
+          await recorder.start(deviceId, (nextBars) => {
+            setBars(nextBars);
+            if (performance.now() - lastUpdate >= 80) {
+              lastUpdate = performance.now();
+              void window.sozyaz.reportLevels(id, nextBars);
+            }
+          });
+        } catch (err) {
+          await recorder.cancel();
+          if (recorderRef.current !== recorder) return;
+          stopTimer();
+          const message = 'mic';
+          await window.sozyaz.reportHudError(message, source, id);
+        }
+      },
+    );
 
     const unsubStop = window.sozyaz.onHudStopRecording(async ({ source, id }) => {
       stopTimer();
@@ -78,6 +93,7 @@ export const HudApp: React.FC = () => {
       try {
         const recorded = await recorderRef.current?.stop();
         if (!recorded) return;
+        if (endCue) cue(false);
         await window.sozyaz.submitAudio({
           samples: recorded.samples,
           id,
@@ -97,6 +113,8 @@ export const HudApp: React.FC = () => {
 
     return () => {
       stopTimer();
+      unsubWarm();
+      warm.close();
       unsubState();
       unsubStart();
       unsubStop();
@@ -129,7 +147,7 @@ export const HudApp: React.FC = () => {
         <div className={`hud-mode-badge ${hudState.mode === 'tr-to-en' ? 'tr-to-en' : ''}`}>
           <span
             className={`hud-dot ${
-              hudState.phase === 'listening'
+              hudState.phase === 'listening' && hudState.startedAt
                 ? 'recording'
                 : hudState.phase === 'processing'
                   ? 'processing'
@@ -145,7 +163,9 @@ export const HudApp: React.FC = () => {
         </div>
 
         <div className="hud-center">
-          {hudState.phase === 'listening' ? (
+          {hudState.phase === 'listening' && !hudState.startedAt ? (
+            <span className="hud-status-text">{t('Mikrofon açılıyor…', 'Opening mic…')}</span>
+          ) : hudState.phase === 'listening' ? (
             <div
               className="hud-waveform"
               aria-label={t('Canlı mikrofon ses dalgası', 'Microphone level')}

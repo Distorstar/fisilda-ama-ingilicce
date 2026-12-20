@@ -1,3 +1,4 @@
+import { openMicrophone } from './warm';
 import { MAX_SECONDS } from '../../../shared/types';
 const TARGET_SAMPLE_RATE = 16000;
 const BAR_COUNT = 24;
@@ -23,6 +24,11 @@ function resampleTo16k(input: Float32Array, sourceRate: number): Promise<Float32
 }
 
 export class AudioRecorder {
+  constructor(
+    private readonly acquire = openMicrophone,
+    private readonly ready?: () => void,
+    private readonly streamChunk?: (samples: Float32Array) => void,
+  ) {}
   private stream: MediaStream | null = null;
   private audioCtx: AudioContext | null = null;
   private sourceNode: MediaStreamAudioSourceNode | null = null;
@@ -41,10 +47,7 @@ export class AudioRecorder {
   private activeSession = 0;
   private startPromise: Promise<void> | null = null;
 
-  public async start(
-    deviceId: string,
-    onLevels: (bars: number[]) => void,
-  ): Promise<void> {
+  public async start(deviceId: string, onLevels: (bars: number[]) => void): Promise<void> {
     const mySession = ++this.sessionSeq;
     this.activeSession = mySession;
 
@@ -74,20 +77,9 @@ export class AudioRecorder {
     this.chunks = [];
     this.startedAt = 0;
 
-    const audioConstraints: MediaTrackConstraints = {
-      channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
-    };
-
-    if (deviceId && deviceId !== 'default') {
-      audioConstraints.deviceId = { exact: deviceId };
-    }
-
     let acquiredStream: MediaStream;
     try {
-      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      acquiredStream = await this.acquire(deviceId);
     } catch (error) {
       if (this.isSessionStale(session)) return;
       throw error;
@@ -124,9 +116,24 @@ export class AudioRecorder {
     this.sourceNode.connect(this.analyser);
 
     let remaining = this.actualSampleRate * MAX_SECONDS;
+    let batch = new Float32Array(TARGET_SAMPLE_RATE);
+    let offset = 0;
     const capture = (chunk: Float32Array) => {
       if (remaining <= 0) return;
-      this.chunks.push(chunk.subarray(0, remaining));
+      if (!this.chunks.length) this.ready?.();
+      chunk = chunk.subarray(0, remaining);
+      this.chunks.push(chunk);
+      if (this.streamChunk && this.actualSampleRate === TARGET_SAMPLE_RATE) {
+        const copied = Math.min(chunk.length, batch.length - offset);
+        batch.set(chunk.subarray(0, copied), offset);
+        offset += copied;
+        if (offset === batch.length) {
+          this.streamChunk(batch);
+          batch = new Float32Array(TARGET_SAMPLE_RATE);
+          batch.set(chunk.subarray(copied));
+          offset = chunk.length - copied;
+        }
+      }
       remaining -= chunk.length;
     };
     let usedWorklet = false;

@@ -210,6 +210,7 @@ export class MlService extends EventEmitter {
   public async transcribeAndClean(
     rawSamples: Float32Array,
     settings: AppSettings,
+    prefix?: { text: string; offset: number },
   ): Promise<TranscribeAndCleanResult> {
     const whisperLoc = await this.resolveModelLocation(settings.whisperModel);
     if (!whisperLoc.downloaded || !whisperLoc.cacheRootDir) {
@@ -218,8 +219,8 @@ export class MlService extends EventEmitter {
       );
     }
 
-    const trimmed = trimSilence(rawSamples);
-    if (trimmed.length === 0 || isAudioSilent(trimmed)) {
+    const trimmed = trimSilence(rawSamples.subarray(prefix?.offset ?? 0));
+    if (!prefix && isAudioSilent(trimmed)) {
       return {
         empty: true,
         rawWhisperText: '',
@@ -235,12 +236,13 @@ export class MlService extends EventEmitter {
     const lowEnergy = stats.rms < 0.008;
     const llmLoc = await this.resolveModelLocation(settings.cleanupLlmModel);
 
-    const transferBuffer = trimmed.slice().buffer;
+    const transferBuffer = isAudioSilent(trimmed) ? new ArrayBuffer(0) : trimmed.slice().buffer;
 
     const result = await this.engine.call<Omit<TranscribeAndCleanResult, 'trimmedDurationMs'>>({
       type: 'transcribe-and-clean',
       ...(await this.translationOptions(settings)),
       samplesBuffer: transferBuffer,
+      prefix: prefix?.text,
       voiceDetection: settings.voiceDetection,
       lowEnergy,
       mode: settings.mode,
@@ -255,6 +257,14 @@ export class MlService extends EventEmitter {
       llmDownloaded: llmLoc.downloaded,
     });
 
+    if (prefix && result.directFallback) {
+      // A Turkish prefix cannot be reused by direct English decoding.
+      const full = await this.transcribeAndClean(rawSamples, {
+        ...settings,
+        translation: 'direct',
+      });
+      return { ...full, directFallback: true };
+    }
     return {
       ...result,
       trimmedDurationMs: stats.durationMs,

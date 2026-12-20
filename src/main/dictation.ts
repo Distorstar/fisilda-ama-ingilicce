@@ -1,9 +1,11 @@
+import { Incremental } from './ml/incremental';
 import { effectiveSettings, selectProfile } from '../shared/profiles';
 import { sameTarget, type Foreground } from './foreground';
 import { MAX_SECONDS, type AppSettings, type DictationSource } from '../shared/types';
 import { check } from './validation';
 
 export class Dictation {
+  readonly stream = new Incremental();
   private submitted = false;
   readonly ready: Promise<void>;
   private target: Foreground | null = null;

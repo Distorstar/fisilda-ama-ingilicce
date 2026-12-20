@@ -54,6 +54,9 @@ export interface AppSettings extends WritingStyle {
   acceleration: 'auto' | 'cpu';
   idleMinutes: number;
   voiceDetection: boolean;
+  incremental: boolean;
+  warmMicrophone: boolean;
+  sounds: boolean;
   profiles: AppProfile[];
   profileId: string;
   uiLanguage: UiLanguage;
@@ -79,6 +82,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   acceleration: 'auto',
   idleMinutes: 5,
   voiceDetection: true,
+  incremental: true,
+  warmMicrophone: false,
+  sounds: false,
   profiles: [],
   profileId: 'auto',
   tone: 'natural',
@@ -107,6 +113,7 @@ export type DictationSource = 'hotkey' | 'studio-test';
 export interface HudPayload {
   profileName?: string;
   startedAt?: number;
+  partial?: string;
   uiLanguage: UiLanguage;
   phase: HudPhase;
   mode: DictationMode;
@@ -253,12 +260,21 @@ export interface SozyazApi {
   onLevels: (listener: (levels: number[]) => void) => () => void;
   reportLevels: (id: string, levels: number[]) => Promise<void>;
 
+  onMicrophone: (listener: (device?: string) => void) => () => void;
+  reportReady: (id: string) => Promise<void>;
+  reportChunk: (id: string, samples: Float32Array) => Promise<void>;
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
   reportHudError: (message: string, source: DictationSource, id: string) => Promise<void>;
   onHudState: (listener: (payload: HudPayload) => void) => () => void;
   onHudStartRecording: (
-    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
+    listener: (payload: {
+      source: DictationSource;
+      deviceId: string;
+      id: string;
+      incremental: boolean;
+      sounds: boolean;
+    }) => void,
   ) => () => void;
   onHudStopRecording: (
     listener: (payload: { source: DictationSource; id: string }) => void,

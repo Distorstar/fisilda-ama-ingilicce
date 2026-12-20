@@ -113,10 +113,13 @@ export function App() {
       api.onHudState((h) => {
         setPhase(h.phase);
         setStartedAt(h.startedAt ?? 0);
-        if (h.phase === 'listening') setNotice('');
+        if (h.phase === 'listening') setNotice(h.partial ? '… ' + h.partial.slice(-120) : '');
+        if (h.phase === 'idle' || h.phase === 'processing')
+          setNotice((old) => (old.startsWith('… ') ? '' : old));
         if (h.phase === 'error' && h.message) setNotice(h.message);
       }),
       api.onDictationResult((r) => {
+        void refresh();
         if (!r.finalText) {
           setNotice(r.emptyReason ?? '');
           return;

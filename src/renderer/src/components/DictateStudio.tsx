@@ -394,7 +394,9 @@ export function DictateStudio({
             {!ready
               ? t('Bir konuşma modeli seçin', 'Select a speech model')
               : listening
-                ? t('Dinleniyor', 'Listening')
+                ? startedAt
+                  ? t('Dinleniyor', 'Listening')
+                  : t('Mikrofon açılıyor…', 'Opening microphone…')
                 : processing
                   ? translating
                     ? t('İngilizceye çevriliyor…', 'Translating to English…')

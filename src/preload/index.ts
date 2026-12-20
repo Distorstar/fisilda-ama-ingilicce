@@ -28,6 +28,9 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const api: SozyazApi = {
   detectProgram: () => ipcRenderer.invoke('profiles:detect'),
   onLevels: (listener) => subscribe('dictation:levels', listener),
+  onMicrophone: (listener) => subscribe('hud:microphone', listener),
+  reportReady: (id) => ipcRenderer.invoke('hud:ready', id),
+  reportChunk: (id, samples) => ipcRenderer.invoke('hud:chunk', id, samples),
   reportLevels: (id, levels) => ipcRenderer.invoke('hud:levels', { id, levels }),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
@@ -63,7 +66,13 @@ const api: SozyazApi = {
 
   onHudState: (listener: (payload: HudPayload) => void) => subscribe('hud:state', listener),
   onHudStartRecording: (
-    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
+    listener: (payload: {
+      source: DictationSource;
+      deviceId: string;
+      id: string;
+      incremental: boolean;
+      sounds: boolean;
+    }) => void,
   ) => subscribe('hud:start-recording', listener),
   onHudStopRecording: (listener: (payload: { source: DictationSource; id: string }) => void) =>
     subscribe('hud:stop-recording', listener),
@@ -87,6 +96,9 @@ const api: SozyazApi = {
 };
 
 const {
+  onMicrophone,
+  reportReady,
+  reportChunk,
   reportLevels,
   submitAudio,
   reportHudError,
@@ -100,6 +112,9 @@ const {
 } = api;
 const common = { onHudState, stopDictation, cancelDictation };
 const hud = {
+  onMicrophone,
+  reportReady,
+  reportChunk,
   reportLevels,
   submitAudio,
   reportHudError,

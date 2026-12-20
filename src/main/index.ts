@@ -101,6 +101,10 @@ function sendToHud(channel: string, data?: unknown): void {
   }
 }
 
+function updateMicrophone(settings = store.getSettings()) {
+  sendToHud('hud:microphone', settings.warmMicrophone ? settings.microphoneDeviceId : undefined);
+}
+
 function refreshTray(settings = store.getSettings()): void {
   if (!appTray) return;
   const phase = isRecording ? 'listening' : isProcessing ? 'processing' : 'idle';
@@ -181,7 +185,7 @@ function startRecording(
 
   const settings = store.getSettings();
   currentSource = source;
-  recordingStarted = Date.now();
+  recordingStarted = 0;
   recording = new Dictation(
     crypto.randomUUID(),
     source,
@@ -217,6 +221,8 @@ function startRecording(
     id: recording.id,
     source,
     deviceId: settings.microphoneDeviceId,
+    incremental: settings.incremental,
+    sounds: settings.sounds,
   });
   refreshTray(settings);
 }
@@ -241,6 +247,7 @@ function stopRecording(source?: DictationSource): void {
 
 function releaseRecording(): void {
   clearTimeout(limitTimer);
+  recording?.stream.cancel();
   recording = null;
   isRecording = false;
   isLocked = false;
@@ -250,6 +257,7 @@ function releaseRecording(): void {
 }
 
 function cancelRecording(): void {
+  if (recording && (isProcessing || recording.stream.length >= 96000)) mlService.engine.cancel();
   clearHudTimer();
   releaseRecording();
   sendToHud('hud:cancel-recording');
@@ -298,6 +306,7 @@ async function applySettingsPatch(
   if (patch.acceleration !== undefined) check(!modelBusy && !isRecording && !isProcessing);
   const updated = await store.updateSettings(patch);
   mlService.engine.configure(updated);
+  updateMicrophone(updated);
   if (patch.uiLanguage) configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
   if (patch.hotkey || patch.modeSwitchHotkey || patch.triggerMode)
     hotkeyManager.applySettings(updated);
@@ -356,6 +365,8 @@ function handle(channel: string, callback: Parameters<typeof ipcMain.handle>[1])
     const hudOnly =
       channel === 'dictation:submit-audio' ||
       channel === 'hud:report-error' ||
+      channel === 'hud:ready' ||
+      channel === 'hud:chunk' ||
       channel === 'hud:levels';
     const both = channel === 'dictation:stop' || channel === 'dictation:cancel';
     const frame = event.senderFrame;
@@ -400,6 +411,7 @@ function registerIpcHandlers(): void {
     check(!modelBusy && !isRecording && !isProcessing);
     const updated = await store.resetSettings();
     mlService.engine.configure(updated);
+    updateMicrophone(updated);
     configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
     hotkeyManager.applySettings(updated);
     refreshTray(updated);
@@ -575,6 +587,51 @@ function registerIpcHandlers(): void {
     },
   );
 
+  handle('hud:ready', (_, id: string) => {
+    if (!isRecording || recording?.id !== id || recordingStarted) return;
+    recordingStarted = Date.now();
+    emitHudState({ phase: 'listening' });
+  });
+
+  handle('hud:chunk', async (_, id: string, block: Float32Array) => {
+    const job = recording;
+    if (!job || job.id !== id || !isRecording || !job.settings.incremental) return;
+    check(block?.length === 16000);
+    audioSamples(block);
+    await job.ready;
+    if (recording !== job || !isRecording) return;
+    check(job.stream.length + block.length <= MAX_SECONDS * 16000);
+    const s = job.settings;
+    const source = s.mode === 'tr-to-en' && s.translation === 'source';
+    job.stream.push(
+      block,
+      async (samples) => {
+        const segment = await mlService.transcribeAndClean(samples, {
+          ...s,
+          mode: source ? 'same-language' : s.mode,
+          sameLanguageSource: source ? 'turkish' : s.sameLanguageSource,
+          cleanupTier: 'off',
+          translation: 'direct',
+          terms: [],
+        });
+        return segment.rawWhisperText;
+      },
+      (text) => {
+        if (isRecording && recording === job)
+          sendToMain('hud:state', {
+            phase: 'listening',
+            startedAt: recordingStarted,
+            partial: text.slice(-150),
+            mode: s.mode,
+            uiLanguage: s.uiLanguage,
+            sameLanguageSource: s.sameLanguageSource,
+            locked: isLocked,
+            source: job.source,
+          } satisfies HudPayload);
+      },
+    );
+  });
+
   handle('dictation:submit-audio', async (_, payload: AudioSubmitPayload) => {
     const job = recording;
     if (!isProcessing || !job?.accept(payload)) return;
@@ -583,7 +640,9 @@ function registerIpcHandlers(): void {
       await job.ready;
       if (recording !== job) return;
       const settings = job.settings;
-      const result = await mlService.transcribeAndClean(pcm, settings);
+      const prefix = await job.stream.finish(pcm);
+      if (recording !== job) return;
+      const result = await mlService.transcribeAndClean(pcm, settings, prefix);
       if (recording !== job) return;
       result.finalText = applyTerms(result.finalText, settings.terms);
 
@@ -919,6 +978,7 @@ async function bootstrap(): Promise<void> {
   mainWindow = createMainWindow(createAppIconImage(false));
   wireMainWindowEvents(mainWindow);
   hudWindow = createHudWindow();
+  hudWindow.webContents.on('did-finish-load', () => updateMicrophone());
   hudWindow.webContents.on('render-process-gone', () => {
     if (isQuitting) return;
     cancelRecording();
