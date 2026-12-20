@@ -239,6 +239,11 @@ export function configureNativeApplicationMenu(
           accelerator: 'CmdOrCtrl+4',
           click: () => callbacks.onShowStudio('settings'),
         },
+        {
+          label: t('Profiller', 'Profiles'),
+          accelerator: 'CmdOrCtrl+5',
+          click: () => callbacks.onShowStudio('profiles'),
+        },
       ],
     },
     {
@@ -349,6 +354,27 @@ export class AppTray {
         click: () => this.callbacks.onCopyLastDictation(),
       },
       { type: 'separator' },
+      {
+        label: t('Profil', 'Profile'),
+        enabled: !isListening && !isProcessing,
+        submenu: [
+          ...[
+            { id: 'auto', name: t('Uygulamaya göre', 'By application') },
+            { id: 'default', name: t('Genel ayarlar', 'Global settings') },
+            ...settings.profiles,
+          ].map((p) => ({
+            type: 'radio' as const,
+            label: p.name.replaceAll('&', '&&'),
+            checked: p.id === settings.profileId,
+            click: () => this.callbacks.onUpdatePatch({ profileId: p.id }),
+          })),
+          { type: 'separator' },
+          {
+            label: t('Profilleri yönet', 'Manage profiles'),
+            click: () => this.callbacks.onShowStudio('profiles'),
+          },
+        ],
+      },
       {
         label: `${t('Mod ve Dil', 'Mode and Language')} (${modeSwitchDisplay})`,
         enabled: false,

@@ -74,4 +74,37 @@ describe('Pano güvenliği', () => {
     expect((await task).pasted).toBe(false);
     expect(adapter.keyTap).not.toHaveBeenCalled();
   });
+  it('rechecks the target after waiting for modifiers', async () => {
+    const focused = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const task = deliverText('draft', restore, adapter, () => true, focused);
+    await vi.runAllTimersAsync();
+    expect((await task).method).toBe('studio-scratchpad');
+    expect(adapter.keyTap).not.toHaveBeenCalled();
+    expect(focused).toHaveBeenCalledTimes(2);
+  });
+  it('keeps the clipboard untouched if the user changes apps during transcription', async () => {
+    await deliverText(
+      'draft',
+      restore,
+      adapter,
+      () => true,
+      async () => false,
+    );
+    expect(board.text).toBe('before');
+    expect(adapter.keyTap).not.toHaveBeenCalled();
+  });
+  it('checks cancellation again after waiting for the OS', async () => {
+    let active = true;
+    await deliverText(
+      'draft',
+      restore,
+      adapter,
+      () => active,
+      async () => {
+        active = false;
+        return true;
+      },
+    );
+    expect(board.text).toBe('before');
+  });
 });

@@ -26,6 +26,7 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 }
 
 const api: SozyazApi = {
+  detectProgram: () => ipcRenderer.invoke('profiles:detect'),
   onLevels: (listener) => subscribe('dictation:levels', listener),
   reportLevels: (id, levels) => ipcRenderer.invoke('hud:levels', { id, levels }),
   getSettings: () => ipcRenderer.invoke('settings:get'),

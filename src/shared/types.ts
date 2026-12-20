@@ -19,7 +19,7 @@ export type ModelId = WhisperModelId | CleanupLlmModelId | typeof TRANSLATOR;
 
 export type ModelKind = 'whisper' | 'llm' | 'translation';
 
-export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
+export type AppTabId = 'dictate' | 'history' | 'models' | 'settings' | 'profiles';
 
 export type UiLanguage = 'tr' | 'en';
 export interface Term {
@@ -34,7 +34,25 @@ export interface WritingStyle {
   selfCorrections: boolean;
 }
 
+export type ProfileSettings = Pick<
+  AppSettings,
+  | 'tone'
+  | 'selfCorrections'
+  | 'translation'
+  | 'mode'
+  | 'sameLanguageSource'
+  | 'cleanupTier'
+  | 'autoPaste'
+>;
+export interface AppProfile extends ProfileSettings {
+  id: string;
+  name: string;
+  program: string;
+  skipHistory: boolean;
+}
 export interface AppSettings extends WritingStyle {
+  profiles: AppProfile[];
+  profileId: string;
   uiLanguage: UiLanguage;
   translation: 'direct' | 'source';
   terms: Term[];
@@ -55,6 +73,8 @@ export interface AppSettings extends WritingStyle {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uiLanguage: 'tr',
+  profiles: [],
+  profileId: 'auto',
   tone: 'natural',
   selfCorrections: true,
   terms: [],
@@ -79,6 +99,7 @@ export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 
 export type DictationSource = 'hotkey' | 'studio-test';
 
 export interface HudPayload {
+  profileName?: string;
   startedAt?: number;
   uiLanguage: UiLanguage;
   phase: HudPhase;
@@ -173,6 +194,8 @@ export interface TranslationInfo {
 }
 
 export interface DictationCompletedEvent extends TranslationInfo {
+  profileName?: string;
+  focusLost?: boolean;
   entry?: HistoryEntry;
   finalText: string;
   rawWhisperText: string;
@@ -194,6 +217,7 @@ export interface CleanupPreviewResult extends TranslationInfo {
 }
 
 export interface SozyazApi {
+  detectProgram: () => Promise<string | null>;
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   resetSettings: () => Promise<AppSettings>;

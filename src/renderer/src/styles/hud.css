@@ -254,3 +254,15 @@ body,
     transition: none !important;
   }
 }
+
+.hud-profile {
+  max-width: 60px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.hud-waveform {
+  overflow: hidden;
+}

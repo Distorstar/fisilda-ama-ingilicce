@@ -1,14 +1,48 @@
+import { effectiveSettings, selectProfile } from '../shared/profiles';
+import { sameTarget, type Foreground } from './foreground';
 import { MAX_SECONDS, type AppSettings, type DictationSource } from '../shared/types';
 import { check } from './validation';
 
 export class Dictation {
   private submitted = false;
+  readonly ready: Promise<void>;
+  private target: Foreground | null = null;
+  settings: AppSettings;
+  profileName?: string;
+  unidentified = false;
   constructor(
     readonly id: string,
     readonly source: DictationSource,
-    readonly settings: AppSettings,
+    base: AppSettings,
     readonly studio: boolean,
-  ) {}
+    detect?: () => Promise<Foreground | null>,
+  ) {
+    this.settings = effectiveSettings(base);
+    this.profileName = selectProfile(base)?.name;
+    this.ready =
+      studio || !detect
+        ? Promise.resolve()
+        : detect()
+            .catch(() => null)
+            .then((target) => {
+              this.target = target;
+              if (!target && base.profileId === 'auto' && base.profiles.some((p) => p.program)) {
+                // An unidentified destination may have forbidden history or pasting.
+                this.unidentified = true;
+                this.settings = { ...base, saveHistory: false };
+                return;
+              }
+              const profile = selectProfile(base, target?.program);
+              this.settings = effectiveSettings(base, profile);
+              this.profileName = profile?.name;
+            });
+  }
+
+  async stillFocused(detect: () => Promise<Foreground | null>) {
+    if (this.studio || this.unidentified) return false;
+    if (!this.target) return true;
+    return sameTarget(this.target, await detect());
+  }
 
   matches(payload: { id: string; source: DictationSource }) {
     return payload?.id === this.id && payload.source === this.source;

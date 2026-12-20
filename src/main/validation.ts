@@ -1,3 +1,4 @@
+import { profileConflict, profileSettings, validProgram } from '../shared/profiles';
 import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
 import { MODEL_SPECS } from '../shared/models';
 import {
@@ -31,7 +32,33 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
 }
 
 const bool = (v: unknown) => typeof v === 'boolean';
+const profileId = (id: unknown) =>
+  boundedText(id, 64) && /^[a-z0-9_-]+$/i.test(id) && id !== 'default' && id !== 'auto';
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  profileId: (v) => v === 'default' || v === 'auto' || profileId(v),
+  profiles: (v) => {
+    if (!Array.isArray(v) || v.length > 40 || new Set(v.map((p) => p?.id)).size !== v.length)
+      return false;
+    const keys = Object.keys(profileSettings(DEFAULT_SETTINGS)) as (keyof ReturnType<
+      typeof profileSettings
+    >)[];
+    return (
+      v.every(
+        (p) =>
+          p &&
+          profileId(p.id) &&
+          boundedText(p.name, 40) &&
+          p.name.trim() &&
+          p.name === p.name.trim() &&
+          !/[\p{Cc}\p{Cf}]/u.test(p.name) &&
+          boundedText(p.program, 128) &&
+          (!p.program || validProgram(p.program)) &&
+          bool(p.skipHistory) &&
+          Object.keys(p).length === keys.length + 4 &&
+          keys.every((key) => validators[key](p[key])),
+      ) && v.every((p) => !profileConflict(v, p))
+    );
+  },
   uiLanguage: (v) => v === 'tr' || v === 'en',
   translation: (v) => v === 'direct' || v === 'source',
   tone: (v) => v === 'natural' || v === 'prompt' || v === 'formal' || v === 'casual',
@@ -74,6 +101,10 @@ export function readSettings(
     const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
     if (strict) check(valid);
     if (valid) Object.assign(result, { [key]: value });
+  }
+  if (profileId(result.profileId) && !result.profiles.some((p) => p.id === result.profileId)) {
+    check(!strict);
+    result.profileId = 'auto';
   }
   if (acceleratorsConflict(result.hotkey, result.modeSwitchHotkey, process.platform)) {
     check(!strict);

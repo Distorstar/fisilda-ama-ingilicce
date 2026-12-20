@@ -95,12 +95,14 @@ export async function deliverText(
   settings: AppSettings,
   uiohookAdapter: UiohookAdapter,
   active = () => true,
+  focused: () => Promise<boolean> = async () => true,
 ): Promise<{ pasted: boolean; method: string }> {
   const previousClipboard = settings.restoreClipboard ? await clipboard.readText() : '';
   const fallback = { pasted: false, method: 'studio-scratchpad' };
-  if (!active()) return fallback;
+  if (!active() || !(await focused()) || !active()) return fallback;
   await clipboard.writeText(text);
-  const safeToPaste = async () => (await clipboard.readText()) === text && active();
+  const safeToPaste = async () =>
+    active() && (await focused()) && (await clipboard.readText()) === text && active();
 
   if (!settings.autoPaste) {
     return { pasted: false, method: 'clipboard-only' };
@@ -134,6 +136,7 @@ export async function deliverText(
       uiohookAdapter.keyTap(KEY_CODES.V, [modifier]);
       result = { pasted: true, method: 'uiohook' };
     } catch {
+      if (!(await safeToPaste())) return fallback;
       result = await runFallbackPaste(displayServer, safeToPaste);
     }
   } else {

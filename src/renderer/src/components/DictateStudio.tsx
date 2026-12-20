@@ -1,3 +1,4 @@
+import { ProfilePicker, TonePicker } from './Profiles';
 import { useEffect, useState } from 'react';
 import type {
   AppSettings,
@@ -16,6 +17,7 @@ interface Props {
   startedAt: number;
   llmReady: boolean;
   translatorReady: boolean;
+  installTranslator: () => Promise<void>;
   phase: HudPayload['phase'];
   caps: SystemCapabilities;
   draft: string;
@@ -137,6 +139,7 @@ export function DictateStudio({
   startedAt,
   llmReady,
   translatorReady,
+  installTranslator,
   caps,
   draft,
   setDraft,
@@ -217,6 +220,18 @@ export function DictateStudio({
           </button>
         </div>
       )}
+      <div className="tools profile-bar">
+        <ProfilePicker {...{ settings, update, busy }} />
+        <TonePicker
+          value={settings.tone}
+          disabled={busy || settings.cleanupTier === 'off'}
+          onChange={(tone) => void update({ tone })}
+        />
+        <button className="link" onClick={() => open('profiles')}>
+          <Icon name="profiles" />
+          {t('Profiller', 'Profiles')}
+        </button>
+      </div>
       <section className={'recorder ' + phase}>
         <div className="modes">
           <div className="segmented" role="group" aria-label={t('Dikte modu', 'Dictation mode')}>
@@ -371,7 +386,7 @@ export function DictateStudio({
       {result && (
         <details className="diff" key={result.rawWhisperText} open={result.needsReview}>
           <summary>
-            {t('Son dikte', 'Last dictation')} ·{' '}
+            {t('Son dikte', 'Last dictation')} · {result.profileName && result.profileName + ' · '}{' '}
             {(result.durationMs / 1000).toLocaleString(settings.uiLanguage, {
               maximumFractionDigits: 1,
             })}{' '}
@@ -393,32 +408,6 @@ export function DictateStudio({
         </details>
       )}
 
-      <div className="tools">
-        <label>
-          {t('Üslup', 'Tone')}
-          <select
-            id="tone"
-            disabled={busy || settings.cleanupTier === 'off'}
-            value={settings.tone}
-            onChange={(e) => void update({ tone: e.target.value as AppSettings['tone'] })}
-          >
-            <option value="natural">{t('Doğal', 'Natural')}</option>
-            <option value="prompt">{t('AI istemi', 'AI prompt')}</option>
-            <option value="formal">{t('Resmî', 'Professional')}</option>
-            <option value="casual">{t('Samimi', 'Casual')}</option>
-          </select>
-        </label>
-        <button
-          className="flat"
-          role="switch"
-          aria-checked={settings.selfCorrections}
-          disabled={busy || settings.cleanupTier === 'off'}
-          onClick={() => void update({ selfCorrections: !settings.selfCorrections })}
-        >
-          {t('Son söylediğimi kullan', 'Keep spoken corrections')}
-          <span className="switch" />
-        </button>
-      </div>
       <div className="tools">
         <label>
           {t('Temizleme', 'Cleanup')}
@@ -445,6 +434,18 @@ export function DictateStudio({
           <span className="switch" />
         </button>
       </div>
+      <div className="tools">
+        <button
+          className="flat"
+          role="switch"
+          aria-checked={settings.selfCorrections}
+          disabled={busy || settings.cleanupTier === 'off'}
+          onClick={() => void update({ selfCorrections: !settings.selfCorrections })}
+        >
+          {t('Son söylediğimi kullan', 'Resolve spoken corrections')}
+          <span className="switch" />
+        </button>
+      </div>
       {translating && (
         <div className="tools">
           <label>
@@ -466,8 +467,18 @@ export function DictateStudio({
             </select>
           </label>
           {!translatorReady && (
-            <button className="link" onClick={() => open('models')}>
-              {t('Önce Türkçeyi düzelt · OPUS-MT', 'Edit Turkish first · OPUS-MT')}
+            <button
+              className="link"
+              disabled={busy || downloading}
+              onClick={() => void installTranslator()}
+            >
+              <Icon name="download" />
+              {downloading
+                ? t('İndiriliyor…', 'Downloading…')
+                : t(
+                    'Önce Türkçe · OPUS-MT indir (112 MB)',
+                    'Turkish first · Download OPUS-MT (112 MB)',
+                  )}
             </button>
           )}
         </div>

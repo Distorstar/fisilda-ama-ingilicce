@@ -1,3 +1,5 @@
+import { foregroundApp } from './foreground';
+import { effectiveSettings, selectProfile, writingPatch } from '../shared/profiles';
 import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel, applyTerms } from '../shared/text';
 import { audioSamples, Dictation } from './dictation';
@@ -103,7 +105,7 @@ function refreshTray(settings = store.getSettings()): void {
   if (!appTray) return;
   const phase = isRecording ? 'listening' : isProcessing ? 'processing' : 'idle';
   appTray.refresh({
-    settings,
+    settings: recording?.settings ?? effectiveSettings(settings),
     phase,
     lastDictationText,
   });
@@ -114,6 +116,7 @@ function emitHudState(patch: Partial<HudPayload> & Pick<HudPayload, 'phase'>): v
   const payload: HudPayload = {
     uiLanguage: store.getSettings().uiLanguage,
     startedAt: recordingStarted,
+    profileName: recording?.profileName,
     mode: settings.mode,
     sameLanguageSource: settings.sameLanguageSource,
     locked: isLocked,
@@ -184,7 +187,16 @@ function startRecording(
     source,
     settings,
     source === 'studio-test' || Boolean(mainWindow?.isFocused()),
+    foregroundApp,
   );
+  const job = recording;
+  // Do not delay microphone capture or miss key-up while identifying the active program.
+  void job.ready.then(() => {
+    if (recording === job && isRecording) {
+      emitHudState({ phase: 'listening' });
+      refreshTray();
+    }
+  });
   void mlService.prepareWhisper(settings.whisperModel).catch(() => {
     // A normal transcription will retry and report any persistent load error.
   });
@@ -277,7 +289,7 @@ function handleHotkeyAction(action: HotkeyAction): void {
 
 async function applySettingsPatch(
   patch: Partial<AppSettings>,
-  options: { showModeHudToast?: boolean } = {},
+  options: { showModeHudToast?: boolean; program?: string } = {},
 ): Promise<AppSettings> {
   if (isRecording || isProcessing) {
     if (options.showModeHudToast) return store.getSettings();
@@ -293,12 +305,13 @@ async function applySettingsPatch(
   if (isRecording) {
     emitHudState({ phase: 'listening' });
   } else if (options.showModeHudToast && !isProcessing && hudWindow && !hudWindow.isDestroyed()) {
-    const modeToast = modeLabel(updated);
+    const active = effectiveSettings(updated, selectProfile(updated, options.program));
+    const modeToast = modeLabel(active);
     positionAndShowHud(hudWindow);
     emitHudState({
       phase: 'done',
-      mode: updated.mode,
-      sameLanguageSource: updated.sameLanguageSource,
+      mode: active.mode,
+      sameLanguageSource: active.sameLanguageSource,
       message: modeToast,
     });
     scheduleHudHide(1250);
@@ -363,6 +376,17 @@ async function changeModel<T>(id: ModelId, task: () => Promise<T>): Promise<T> {
 }
 
 function registerIpcHandlers(): void {
+  let detecting = false;
+  handle('profiles:detect', async () => {
+    check(!detecting);
+    if (mainWindow?.isFocused()) return null;
+    detecting = true;
+    try {
+      return (await foregroundApp())?.program ?? null;
+    } finally {
+      detecting = false;
+    }
+  });
   handle('settings:get', () => store.getSettings());
 
   handle('settings:update', async (_, patch: Partial<AppSettings>) => applySettingsPatch(patch));
@@ -390,17 +414,21 @@ function registerIpcHandlers(): void {
     changeModel(modelId, async () => {
       await mlService.deleteModel(modelId);
       const currentSettings = store.getSettings();
-      if (modelId === TRANSLATOR && currentSettings.translation === 'source') {
-        return mlService.listModels(await applySettingsPatch({ translation: 'direct' }));
+      if (modelId === TRANSLATOR || modelId === currentSettings.cleanupLlmModel) {
+        const fallback = (s: Pick<AppSettings, 'translation' | 'cleanupTier'>) =>
+          modelId === TRANSLATOR
+            ? { translation: 'direct' as const }
+            : s.cleanupTier === 'rules-and-llm'
+              ? { cleanupTier: 'rules-only' as const }
+              : {};
+        return mlService.listModels(
+          await applySettingsPatch({
+            ...fallback(currentSettings),
+            profiles: currentSettings.profiles.map((p) => ({ ...p, ...fallback(p) })),
+          }),
+        );
       }
       const modelsAfter = await mlService.listModels(currentSettings);
-      if (
-        currentSettings.cleanupLlmModel === modelId &&
-        currentSettings.cleanupTier === 'rules-and-llm'
-      ) {
-        return mlService.listModels(await applySettingsPatch({ cleanupTier: 'rules-only' }));
-      }
-
       // If the deleted model was the active Whisper model, automatically fall back to a downloaded Whisper model
       if (currentSettings.whisperModel === modelId) {
         const fallbackWhisper =
@@ -484,7 +512,7 @@ function registerIpcHandlers(): void {
       },
     ) => {
       checkPreview(payload);
-      const settings = store.getSettings();
+      const settings = effectiveSettings(store.getSettings());
       const preview = await mlService.testSmartCleanup(
         payload.text,
         payload.mode,
@@ -539,9 +567,11 @@ function registerIpcHandlers(): void {
   handle('dictation:submit-audio', async (_, payload: AudioSubmitPayload) => {
     const job = recording;
     if (!isProcessing || !job?.accept(payload)) return;
-    const settings = job.settings;
     try {
       const pcm = audioSamples(payload.samples);
+      await job.ready;
+      if (recording !== job) return;
+      const settings = job.settings;
       const result = await mlService.transcribeAndClean(pcm, settings);
       if (recording !== job) return;
       result.finalText = applyTerms(result.finalText, settings.terms);
@@ -573,13 +603,18 @@ function registerIpcHandlers(): void {
 
       // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
-      if (!result.needsReview && !job.studio && !mainWindow?.isFocused()) {
+      let focusLost = job.unidentified || (!job.studio && Boolean(mainWindow?.isFocused()));
+      if (!result.needsReview && !job.studio && !focusLost) {
         try {
           pasteOutcome = await deliverText(
             result.finalText,
             settings,
             hotkeyManager.getUiohookAdapter(),
             () => recording === job && !mainWindow?.isFocused(),
+            async () => {
+              focusLost = !(await job.stillFocused(foregroundApp));
+              return !focusLost;
+            },
           );
         } catch {
           // Preserve the text in the studio if the OS clipboard is unavailable.
@@ -633,7 +668,11 @@ function registerIpcHandlers(): void {
       emitHudState({
         phase: 'done',
         source: payload.source,
-        message: result.needsReview ? t('Stüdyoda kontrol edin', 'Review in Studio') : doneMessage,
+        message: focusLost
+          ? t('Hedef değişti · Stüdyoda', 'Check target · In Studio')
+          : result.needsReview
+            ? t('Stüdyoda kontrol edin', 'Review in Studio')
+            : doneMessage,
         wordCount,
         usedLlm: result.usedLlm,
         durationMs: result.durationMs,
@@ -641,6 +680,8 @@ function registerIpcHandlers(): void {
 
       sendToMain('dictation:result', {
         entry: savedEntry,
+        profileName: job.profileName,
+        focusLost,
         correctedSource: result.correctedSource,
         needsReview: result.needsReview,
         directFallback: result.directFallback,
@@ -660,7 +701,7 @@ function registerIpcHandlers(): void {
           message: t('Metin geçmişe kaydedilemedi.', 'Unable to save history.'),
         });
       }
-      scheduleHudHide(result.needsReview ? 4000 : 1600);
+      scheduleHudHide(result.needsReview || focusLost ? 4000 : 1600);
     } catch {
       if (recording !== job) return;
       const message = t(
@@ -742,7 +783,7 @@ async function runSmokeTest(): Promise<void> {
         '(async () => { const api = window.sozyaz; return !api.submitAudio && !!(await api.getSettings()).uiLanguage })()',
       ),
       hudWindow.webContents.executeJavaScript(
-        "typeof window.sozyaz?.submitAudio === 'function' && !window.sozyaz.getHistory && !window.sozyaz.updateSettings",
+        "typeof window.sozyaz?.submitAudio === 'function' && !window.sozyaz.getHistory && !window.sozyaz.updateSettings && !window.sozyaz.detectProgram",
       ),
     ]);
     if (!studioReady || !hudReady) throw new Error('Invalid preload surface');
@@ -797,23 +838,44 @@ async function bootstrap(): Promise<void> {
   const initialSettings = store.getSettings();
   hotkeyManager = new HotkeyManager(initialSettings);
   hotkeyManager.on('action', (action: HotkeyAction) => handleHotkeyAction(action));
-  hotkeyManager.on('toggle-mode', () => {
-    const current = store.getSettings().mode;
-    const nextMode: DictationMode = current === 'tr-to-en' ? 'same-language' : 'tr-to-en';
-    void applySettingsPatch({ mode: nextMode }, { showModeHudToast: true });
+  hotkeyManager.on('toggle-mode', async () => {
+    if (isRecording || isProcessing) return;
+    const auto =
+      !mainWindow?.isFocused() &&
+      store.getSettings().profileId === 'auto' &&
+      store.getSettings().profiles.some((p) => p.program);
+    const program = auto ? (await foregroundApp())?.program : undefined;
+    const settings = store.getSettings();
+    if (auto && !program) {
+      if (hudWindow && !isRecording && !isProcessing) {
+        positionAndShowHud(hudWindow);
+        emitHudState({ phase: 'error', message: t('Profil seçin', 'Select a profile') });
+        scheduleHudHide(1600);
+      }
+      return;
+    }
+    const profile = selectProfile(settings, program);
+    const mode =
+      effectiveSettings(settings, profile).mode === 'tr-to-en' ? 'same-language' : 'tr-to-en';
+    void applySettingsPatch(writingPatch(settings, { mode }, profile), {
+      showModeHudToast: true,
+      program,
+    });
   });
 
   menuCallbacks = {
     onShowStudio: (tab) => showMainWindow(tab),
     onSelectModeAndLanguage: (mode, sameLanguageSource) => {
-      const patch: Partial<AppSettings> = sameLanguageSource
-        ? { mode, sameLanguageSource }
-        : { mode };
-      void applySettingsPatch(patch, { showModeHudToast: true });
+      const patch = sameLanguageSource ? { mode, sameLanguageSource } : { mode };
+      void applySettingsPatch(writingPatch(store.getSettings(), patch), { showModeHudToast: true });
     },
     onUpdatePatch: (patch) => {
       if (isRecording || isProcessing) return;
-      void applySettingsPatch(patch);
+      void applySettingsPatch(
+        patch.cleanupTier || patch.autoPaste !== undefined
+          ? writingPatch(store.getSettings(), patch)
+          : patch,
+      );
     },
     onToggleDictation: () => {
       if (isRecording) {
@@ -853,7 +915,7 @@ async function bootstrap(): Promise<void> {
 
   if (!IS_SMOKE_TEST) {
     appTray.init({
-      settings: initialSettings,
+      settings: effectiveSettings(initialSettings),
       phase: 'idle',
       lastDictationText,
     });

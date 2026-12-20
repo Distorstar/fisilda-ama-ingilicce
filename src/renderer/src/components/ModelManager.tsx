@@ -75,7 +75,11 @@ export function ModelManager({
           {!m.downloaded ? (
             <button className="btn" disabled={disabled} onClick={() => void download(m.id)}>
               <Icon name="download" />
-              {downloading === m.id ? t('İndiriliyor…', 'Downloading…') : t('İndir', 'Download')}
+              {downloading === m.id
+                ? t('İndiriliyor…', 'Downloading…')
+                : m.kind === 'translation'
+                  ? t('İndir ve kullan', 'Download and use')
+                  : t('İndir', 'Download')}
             </button>
           ) : (
             !active && (
@@ -144,6 +148,12 @@ export function ModelManager({
           'Downloads need internet access. Dictation and editing run on your device.',
         )}
       </p>
+      {settings.profiles.some((p) => p.id === settings.profileId) && (
+        <p className="badge">
+          {t('Etkin profil', 'Active profile')} ·{' '}
+          {settings.profiles.find((p) => p.id === settings.profileId)?.name}
+        </p>
+      )}
       {busy && (
         <p role="status">
           {t(

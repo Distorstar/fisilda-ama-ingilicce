@@ -139,6 +139,9 @@ export const HudApp: React.FC = () => {
             }`}
           />
           <span>{modeLabel}</span>
+          {hudState.profileName && hudState.phase === 'listening' && (
+            <span className="hud-profile">{hudState.profileName}</span>
+          )}
         </div>
 
         <div className="hud-center">
