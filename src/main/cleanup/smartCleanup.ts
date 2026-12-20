@@ -95,6 +95,8 @@ const SELF_CORRECTION_MARKERS = [
   'pardon,?\\s*yani',
   'make\\s+that',
   'scratch\\s+that',
+  'son\\s+cümleyi\\s+sil',
+  'düzeltiyorum',
 ];
 
 const SELF_CORRECTION_REGEX = new RegExp(
@@ -172,7 +174,7 @@ function resolveSelfCorrections(text: string): string {
     }
 
     // A complete restart discards just the last clause, never an earlier sentence.
-    if (/scratch\s+that/i.test(match[1])) cutIndex = 0;
+    if (/scratch\s+that|son\s+cümleyi\s+sil/iu.test(match[1])) cutIndex = 0;
 
     // Strategy 3: Fallback — replace after comma inside last 3 words, or replace the single last wrong token
     if (cutIndex === -1) {
@@ -195,7 +197,7 @@ function resolveSelfCorrections(text: string): string {
   return current;
 }
 
-function stripFillers(text: string): string {
+function stripFillers(text: string, allowCorrections: boolean): string {
   let out = text;
 
   // Strip English & international hesitation fillers (requires err+ with 2+ r's so Turkish "er" is preserved)
@@ -211,9 +213,9 @@ function stripFillers(text: string): string {
   out = out.replace(/(?:^|,\s*)you know(?=[,.!?]|$)/giu, (m) => (m.startsWith(',') ? ',' : ' '));
 
   // Strip leading, comma-isolated, or trailing "I mean" filler (keeping mid-sentence uses like "what I mean is")
-  out = out.replace(/^I mean[,\s]+/iu, '');
-  out = out.replace(/,\s*\bI mean\b\s*,/giu, ',');
-  out = out.replace(/(?:,\s*|\s+)\bI mean\b\s*([.!?]*)$/iu, '$1');
+  if (allowCorrections) out = out.replace(/^I mean[,\s]+/iu, '');
+  if (allowCorrections) out = out.replace(/,\s*\bI mean\b\s*,/giu, ',');
+  if (allowCorrections) out = out.replace(/(?:,\s*|\s+)\bI mean\b\s*([.!?]*)$/iu, '$1');
 
   // Strip leading/comma-isolated Turkish "yani" and "hani"
   out = out.replace(/^(?:yani|hani)[,\s]+/iu, '');
@@ -375,7 +377,7 @@ export function deterministicSmartCleanup(rawText: string, options: CleanupOptio
   if (!trimmed) return '';
 
   let out = options.selfCorrections === false ? trimmed : resolveSelfCorrections(trimmed);
-  out = stripFillers(out);
+  out = stripFillers(out, options.selfCorrections !== false);
   out = collapseStutters(out);
   out = normalizeTechTerms(out);
   out = applyTone(out, options.tone);

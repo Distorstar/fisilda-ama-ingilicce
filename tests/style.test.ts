@@ -10,6 +10,14 @@ describe('Spoken corrections', () => {
     ['Bana 3 pardon 5 farklı öneri ver.', 'Bana 5 farklı öneri ver.'],
     ["Toplantıyı salı değil çarşamba günü saat 3'e al.", "Toplantıyı çarşamba günü saat 3'e al."],
     ['Bu raporu üç değil beş maddede özetle.', 'Bu raporu beş maddede özetle.'],
+    ['Toplantıyı 12 Mayıs değil 14 Mayıs olarak ayarla.', 'Toplantıyı 14 Mayıs olarak ayarla.'],
+    ['Yirmi üç değil otuz beş kayıt göster.', 'Otuz beş kayıt göster.'],
+    ['İki pardon dört kayıt göster.', 'Dört kayıt göster.'],
+    ['Rengi kırmızı değil mavi yap.', 'Rengi mavi yap.'],
+    [
+      'Testleri yaz. Hepsini kaldır. Son cümleyi sil, testleri çalıştır.',
+      'Testleri yaz. Testleri çalıştır.',
+    ],
     ['ııı iki yüz, pardon üç yüz satır yaz', 'Üç yüz satır yaz.'],
     ['Saat ikide hayır üçte görüşelim', 'Saat üçte görüşelim.'],
     ['Bu doğru değil, kodu silme.', 'Bu doğru değil, kodu silme.'],
@@ -22,6 +30,11 @@ describe('Spoken corrections', () => {
     ['Do you know the answer?', 'Do you know the answer?'],
     ['There are no errors.', 'There are no errors.'],
   ])('%s', (a, b) => expect(clean(a, en)).toBe(b));
+  it('preserves correction cues and spoken alternatives when disabled', () => {
+    expect(clean('Use three, I mean, five.', { ...en, selfCorrections: false })).toBe(
+      'Use three, I mean, five.',
+    );
+  });
   it('allows disabling correction resolution', () =>
     expect(clean('3 pardon 5 örnek ver', { ...tr, selfCorrections: false })).toBe(
       '3 pardon 5 örnek ver.',

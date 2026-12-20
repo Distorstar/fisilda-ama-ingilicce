@@ -1,5 +1,5 @@
 import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
-import { translateSource, reviewTranslation } from './translation';
+import { translateSource } from './translation';
 import { availableParallelism } from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs/promises';
@@ -448,12 +448,17 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           : draft;
         try {
           const model = await loadTranslator(msg.translationCacheDir);
-          draft = await translateSource(source, async (part) => {
-            const result = await model(part, { max_new_tokens: 300, do_sample: false });
-            return (result[0] as { translation_text: string }).translation_text;
-          });
+          draft = await translateSource(
+            source,
+            async (part) => {
+              const result = await model(part, { max_new_tokens: 300, do_sample: false });
+              return (result[0] as { translation_text: string }).translation_text;
+            },
+            () => {
+              info.needsReview = true;
+            },
+          );
           info.correctedSource = source;
-          info.needsReview = reviewTranslation(source, draft);
         } catch (error) {
           if (!fromAudio) throw error;
           // A missing or damaged optional model must never paste Turkish into an English prompt.

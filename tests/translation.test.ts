@@ -10,6 +10,39 @@ describe('Turkish-first translation', () => {
     expect(() => readSettings({ translation: 'remote' })).toThrow();
     expect(readSettings({}).translation).toBe('direct');
   });
+  it('does not let a short second instruction get swallowed by the first', async () => {
+    const calls: string[] = [];
+    const result = await translateSource('Kodu silme. İki tane test yaz.', async (part) => {
+      calls.push(part);
+      return part === 'İki tane test yaz.' ? 'Write two tests.' : "Don't delete the code.";
+    });
+    expect(calls).toEqual(['Kodu silme.', 'İki tane test yaz.']);
+    expect(result).toBe("Don't delete the code. Write two tests.");
+  });
+  it('keeps output-format constraints separate from the other instructions', async () => {
+    expect(
+      await translateSource(
+        'Çıktıyı yalnızca JSON olarak ver. Açıklama ekleme.',
+        async () => "Don't add an explanation.",
+      ),
+    ).toBe("Return only JSON. Don't add an explanation.");
+  });
+  it('checks a negation in each sentence independently', async () => {
+    let review = false;
+    await translateSource(
+      'Kodu silme. Dosyayı değiştirme.',
+      async (part) => (part === 'Kodu silme.' ? "Don't delete the code." : 'Change the file.'),
+      () => {
+        review = true;
+      },
+    );
+    expect(review).toBe(true);
+    expect(
+      reviewTranslation('Kodu değiştirmeden incele.', 'Review the code before changing it.'),
+    ).toBe(true);
+    expect(reviewTranslation('Sadece hataları listele.', 'List the errors.')).toBe(true);
+    expect(reviewTranslation('Yirmi beş öneri hazırla.', 'Prepare 25 suggestions.')).toBe(false);
+  });
   it('keeps the whole passage without oversized inputs', () => {
     const text = 'Bu metni kısalt ve yeniden yaz. '.repeat(72).trim();
     const parts = translationChunks(text);
