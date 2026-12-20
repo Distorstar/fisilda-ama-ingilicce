@@ -22,9 +22,11 @@
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
     "koffi": "3.5.1",
+    "onnxruntime-node": "1.30.0",
     "uiohook-napi": "^1.5.5"
   },
   "devDependencies": {
+    "@ricky0123/vad-web": "0.0.31",
     "@swc/core": "^1.16.30",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",

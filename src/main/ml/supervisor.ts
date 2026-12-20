@@ -1,0 +1,119 @@
+import type { UtilityProcess } from 'electron';
+import type { AppSettings, DownloadProgressEvent } from '../../shared/types';
+
+class ProcessFailure extends Error {}
+
+interface Request {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+export class Supervisor {
+  private child?: UtilityProcess;
+  private requests = new Map<number, Request>();
+  private sequence = 0;
+  private closed = false;
+  private timer?: NodeJS.Timeout;
+  private idleMs = 300000;
+  private acceleration: AppSettings['acceleration'] = 'auto';
+  private forceCpu = false;
+  backend = 'idle';
+
+  constructor(
+    private readonly start: (acceleration: AppSettings['acceleration']) => UtilityProcess,
+    private readonly progress: (event: DownloadProgressEvent) => void,
+  ) {}
+
+  configure(settings: AppSettings) {
+    this.idleMs = settings.idleMinutes * 60000;
+    if (this.acceleration !== settings.acceleration) {
+      this.acceleration = settings.acceleration;
+      this.forceCpu = false;
+      this.stop(new Error('Engine changed'));
+    }
+    this.armTimer();
+  }
+
+  private armTimer() {
+    clearTimeout(this.timer);
+    if (this.child && !this.requests.size && this.idleMs)
+      this.timer = setTimeout(() => this.stop(), this.idleMs);
+  }
+
+  private open() {
+    if (this.child) return this.child;
+    const worker = this.start(this.forceCpu ? 'cpu' : this.acceleration);
+    this.child = worker;
+    worker.on('message', (msg) => {
+      if (this.child !== worker) return;
+      if (msg.type === 'download-progress') return this.progress(msg.event);
+      if (msg.type === 'backend') {
+        this.backend = msg.name;
+        return;
+      }
+      const call = this.requests.get(msg.requestId);
+      if (!call || msg.type !== 'response') return;
+      clearTimeout(call.timer);
+      this.requests.delete(msg.requestId);
+      this.armTimer();
+      if (msg.ok) call.resolve(msg.result);
+      else call.reject(new Error(msg.error || 'Inference error'));
+    });
+    worker.on('exit', () => {
+      if (this.child === worker) this.stop(new ProcessFailure('Inference stopped'), false);
+    });
+    return worker;
+  }
+
+  private stop(error = new Error('Cancelled'), kill = true) {
+    const worker = this.child;
+    this.child = undefined;
+    this.backend = 'idle';
+    clearTimeout(this.timer);
+    for (const call of this.requests.values()) {
+      clearTimeout(call.timer);
+      call.reject(error);
+    }
+    this.requests.clear();
+    if (kill) worker?.kill();
+  }
+
+  shutdown() {
+    this.closed = true;
+    this.stop();
+  }
+
+  cancel() {
+    if (this.requests.size) this.stop();
+  }
+
+  async call<T>(payload: Record<string, unknown>, retry = true): Promise<T> {
+    if (this.closed) throw new Error('Service closed');
+    const child = this.open();
+    clearTimeout(this.timer);
+    const requestId = ++this.sequence;
+    const download = payload.type === 'download-model';
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(
+          () => {
+            if (this.child === child) this.stop(new ProcessFailure('Inference timeout'));
+          },
+          download ? 3600000 : 180000,
+        );
+        this.requests.set(requestId, { timer, resolve: resolve as Request['resolve'], reject });
+        try {
+          // Keep the original PCM in the parent for a single replay after a native crash.
+          child.postMessage({ ...payload, requestId });
+        } catch {
+          this.stop(new ProcessFailure('Inference process unavailable'));
+        }
+      });
+    } catch (error) {
+      if (!retry || download || !(error instanceof ProcessFailure) || this.closed) throw error;
+      this.forceCpu = true;
+      return this.call<T>(payload, false);
+    }
+  }
+}

@@ -35,6 +35,9 @@ const bool = (v: unknown) => typeof v === 'boolean';
 const profileId = (id: unknown) =>
   boundedText(id, 64) && /^[a-z0-9_-]+$/i.test(id) && id !== 'default' && id !== 'auto';
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  acceleration: (v) => v === 'auto' || v === 'cpu',
+  idleMinutes: (v) => typeof v === 'number' && [0, 1, 5, 15, 30].includes(v),
+  voiceDetection: bool,
   profileId: (v) => v === 'default' || v === 'auto' || profileId(v),
   profiles: (v) => {
     if (!Array.isArray(v) || v.length > 40 || new Set(v.map((p) => p?.id)).size !== v.length)

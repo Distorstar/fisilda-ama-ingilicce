@@ -1,3 +1,5 @@
+import { listSupportedBackends } from 'onnxruntime-node';
+import { VoiceDetector, provider } from './voice';
 import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
 import { translateSource } from './translation';
 import { availableParallelism } from 'node:os';
@@ -44,6 +46,7 @@ type WorkerRequest =
       type: 'transcribe-and-clean';
       samplesBuffer: ArrayBuffer;
       lowEnergy: boolean;
+      voiceDetection?: boolean;
       mode: DictationMode;
       tone: WritingStyle['tone'];
       translation?: 'source';
@@ -74,15 +77,22 @@ type WorkerRequest =
       llmDownloaded: boolean;
     };
 
-if (!parentPort) {
-  throw new Error('ML worker must be run inside a worker_threads Worker');
-}
-
-const port = parentPort;
-const { cacheDir, bundledModelsDir } = (workerData ?? {}) as WorkerInitData;
-if (!cacheDir) {
-  throw new Error('ML worker requires cacheDir in workerData');
-}
+const port = parentPort ?? process.parentPort;
+const [root, bundle, preference, vadPath] = process.argv.slice(-4);
+const { cacheDir, bundledModelsDir } = (workerData ?? {
+  cacheDir: root,
+  bundledModelsDir: bundle,
+}) as WorkerInitData;
+const detector = new VoiceDetector(workerData?.vadPath ?? vadPath);
+let device: ReturnType<typeof provider> = provider(
+  process.platform,
+  listSupportedBackends()
+    .filter(
+      (b) => b.bundled || (b.name === 'cuda' && require('node:fs').existsSync('/dev/nvidiactl')),
+    )
+    .map((b) => b.name),
+  preference === 'cpu' ? 'cpu' : 'auto',
+);
 
 env.cacheDir = cacheDir;
 env.localModelPath = bundledModelsDir || cacheDir;
@@ -198,34 +208,47 @@ async function ensureWhisperLoaded(
   const prevRemote = env.allowRemoteModels;
   env.allowRemoteModels = allowDownload;
   try {
-    const asr = await pipeline('automatic-speech-recognition', modelId, {
-      local_files_only: !allowDownload,
-      cache_dir: targetCacheDir,
-      dtype: spec.dtype as never,
-      device: 'cpu',
-      session_options: {
-        intraOpNumThreads: Math.min(8, availableParallelism()),
-        interOpNumThreads: 1,
-      },
-      progress_callback: onProgress
-        ? (info: {
-            status?: string;
-            file?: string;
-            progress?: number;
-            loaded?: number;
-            total?: number;
-          }) => {
-            onProgress({
-              modelId,
-              status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
-              file: info.file,
-              progress: info.progress,
-              loaded: info.loaded,
-              total: info.total,
-            });
-          }
-        : undefined,
-    });
+    const load = () =>
+      pipeline('automatic-speech-recognition', modelId, {
+        local_files_only: !allowDownload,
+        cache_dir: targetCacheDir,
+        dtype: spec.dtype as never,
+        device,
+        session_options: {
+          ...(device === 'dml'
+            ? { enableMemPattern: false, executionMode: 'sequential' as const }
+            : {}),
+          intraOpNumThreads: Math.min(8, availableParallelism()),
+          interOpNumThreads: 1,
+        },
+        progress_callback: onProgress
+          ? (info: {
+              status?: string;
+              file?: string;
+              progress?: number;
+              loaded?: number;
+              total?: number;
+            }) => {
+              onProgress({
+                modelId,
+                status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
+                file: info.file,
+                progress: info.progress,
+                loaded: info.loaded,
+                total: info.total,
+              });
+            }
+          : undefined,
+      });
+    let asr;
+    try {
+      asr = await load();
+    } catch (error) {
+      if (device === 'cpu') throw error;
+      device = 'cpu';
+      asr = await load();
+    }
+    port.postMessage({ type: 'backend', name: device });
     activeWhisperPipeline = asr;
     activeWhisperId = modelId;
     activeWhisperCacheDir = targetCacheDir;
@@ -422,13 +445,21 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const spoken = fromAudio ? msg.sameLanguageSource : (msg.spokenLanguage ?? 'auto');
       const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : spoken;
       const processText = msg.cleanupTier !== 'off';
+      let samples: Float32Array = fromAudio
+        ? new Float32Array(msg.samplesBuffer)
+        : new Float32Array(0);
+      if (fromAudio && msg.voiceDetection && samples.length) {
+        try {
+          samples = await detector.speech(samples);
+        } catch {
+          /* Keep energy-gated PCM if Silero cannot initialize. */
+        }
+      }
       const recognize = async (transcribeTurkish: boolean) => {
         if (msg.type === 'test-cleanup') return msg.text;
-        const asr = await ensureWhisperLoaded(
-          msg.whisperModel,
-          false,
-          msg.whisperCacheDir || cacheDir,
-        );
+        if (!samples.length) return '';
+        const load = () =>
+          ensureWhisperLoaded(msg.whisperModel, false, msg.whisperCacheDir || cacheDir);
         const language = msg.mode === 'tr-to-en' ? 'turkish' : msg.sameLanguageSource;
         const opts: Record<string, unknown> = {
           chunk_length_s: 30,
@@ -436,7 +467,16 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           task: msg.mode === 'tr-to-en' && !transcribeTurkish ? 'translate' : 'transcribe',
         };
         if (language !== 'auto') opts.language = language;
-        const output = await asr(new Float32Array(msg.samplesBuffer), opts);
+        const run = async () => (await load())(samples, opts);
+        let output;
+        try {
+          output = await run();
+        } catch (error) {
+          if (device === 'cpu') throw error;
+          device = 'cpu';
+          await disposeWhisper();
+          output = await run();
+        }
         const raw = ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim();
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
@@ -511,7 +551,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
   }
 }
 
-port.on('message', (msg: WorkerRequest) => {
+function receive(msg: WorkerRequest) {
   void enqueue(() => handleRequest(msg))
     .then((result) => {
       port.postMessage({ type: 'response', requestId: msg.requestId, ok: true, result });
@@ -520,4 +560,6 @@ port.on('message', (msg: WorkerRequest) => {
       const error = err instanceof Error ? err.message : String(err);
       port.postMessage({ type: 'response', requestId: msg.requestId, ok: false, error });
     });
-});
+}
+if (parentPort) parentPort.on('message', receive);
+else process.parentPort.on('message', (event) => receive(event.data));

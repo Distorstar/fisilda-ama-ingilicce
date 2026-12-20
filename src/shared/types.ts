@@ -51,6 +51,9 @@ export interface AppProfile extends ProfileSettings {
   skipHistory: boolean;
 }
 export interface AppSettings extends WritingStyle {
+  acceleration: 'auto' | 'cpu';
+  idleMinutes: number;
+  voiceDetection: boolean;
   profiles: AppProfile[];
   profileId: string;
   uiLanguage: UiLanguage;
@@ -73,6 +76,9 @@ export interface AppSettings extends WritingStyle {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uiLanguage: 'tr',
+  acceleration: 'auto',
+  idleMinutes: 5,
+  voiceDetection: true,
   profiles: [],
   profileId: 'auto',
   tone: 'natural',
@@ -164,6 +170,7 @@ export interface HistoryEntry {
 }
 
 export interface SystemCapabilities {
+  speechBackend?: string;
   platform: NodeJS.Platform;
   displayServer: 'x11' | 'wayland' | 'native';
   uiohookActive: boolean;

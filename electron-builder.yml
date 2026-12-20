@@ -10,6 +10,8 @@ files:
   - "package.json"
   - "!node_modules/.cache/**"
 extraResources:
+  - from: "node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx"
+    to: "silero_vad_v5.onnx"
   - from: "bundled-models"
     to: "bundled-models"
     filter:

@@ -295,7 +295,9 @@ async function applySettingsPatch(
     if (options.showModeHudToast) return store.getSettings();
     check(!patch.hotkey && !patch.modeSwitchHotkey && !patch.triggerMode);
   }
+  if (patch.acceleration !== undefined) check(!modelBusy && !isRecording && !isProcessing);
   const updated = await store.updateSettings(patch);
+  mlService.engine.configure(updated);
   if (patch.uiLanguage) configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
   if (patch.hotkey || patch.modeSwitchHotkey || patch.triggerMode)
     hotkeyManager.applySettings(updated);
@@ -320,13 +322,16 @@ async function applySettingsPatch(
   return updated;
 }
 
-function buildCapabilitiesPayload() {
+async function buildCapabilitiesPayload() {
   const diag = hotkeyManager.getDiagnostics();
-  return getSystemCapabilities({
-    ...diag,
-    modelsCacheDir: mlService.getCacheDir(),
-    bundledModelsDir: mlService.getBundledModelsDir(),
-  });
+  return {
+    speechBackend: mlService.engine.backend,
+    ...(await getSystemCapabilities({
+      ...diag,
+      modelsCacheDir: mlService.getCacheDir(),
+      bundledModelsDir: mlService.getBundledModelsDir(),
+    })),
+  };
 }
 
 function trustedPage(
@@ -392,8 +397,9 @@ function registerIpcHandlers(): void {
   handle('settings:update', async (_, patch: Partial<AppSettings>) => applySettingsPatch(patch));
 
   handle('settings:reset', async () => {
-    check(!isRecording && !isProcessing);
+    check(!modelBusy && !isRecording && !isProcessing);
     const updated = await store.resetSettings();
+    mlService.engine.configure(updated);
     configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
     hotkeyManager.applySettings(updated);
     refreshTray(updated);
@@ -841,6 +847,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const initialSettings = store.getSettings();
+  mlService.engine.configure(initialSettings);
   hotkeyManager = new HotkeyManager(initialSettings);
   hotkeyManager.on('action', (action: HotkeyAction) => handleHotkeyAction(action));
   hotkeyManager.on('toggle-mode', async () => {
