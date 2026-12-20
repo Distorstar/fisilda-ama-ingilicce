@@ -18,6 +18,7 @@ export class Supervisor {
   private idleMs = 300000;
   private acceleration: AppSettings['acceleration'] = 'auto';
   private forceCpu = false;
+  private recording = false;
   backend = 'idle';
 
   constructor(
@@ -35,9 +36,14 @@ export class Supervisor {
     this.armTimer();
   }
 
+  setRecording(active: boolean) {
+    this.recording = active;
+    this.armTimer();
+  }
+
   private armTimer() {
     clearTimeout(this.timer);
-    if (this.child && !this.requests.size && this.idleMs)
+    if (this.child && !this.requests.size && this.idleMs && !this.recording)
       this.timer = setTimeout(() => this.stop(), this.idleMs);
   }
 

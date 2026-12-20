@@ -208,6 +208,7 @@ function startRecording(
       refreshTray();
     }
   });
+  mlService.engine.setRecording(true);
   void mlService.prepareWhisper(settings.whisperModel).catch(() => {
     // A normal transcription will retry and report any persistent load error.
   });
@@ -255,6 +256,7 @@ function stopRecording(source?: DictationSource): void {
 function releaseRecording(): void {
   clearTimeout(limitTimer);
   recording?.stream.cancel();
+  mlService.engine.setRecording(false);
   recording = null;
   isRecording = false;
   isLocked = false;
@@ -328,7 +330,8 @@ async function applySettingsPatch(
     }
   }
   mlService.engine.configure(updated);
-  updateMicrophone(updated);
+  if (patch.warmMicrophone !== undefined || patch.microphoneDeviceId !== undefined)
+    updateMicrophone(updated);
   if (patch.uiLanguage) configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
   if (changingShortcut) hotkeyManager.applySettings(updated);
   refreshTray(updated);
@@ -388,6 +391,7 @@ function handle(channel: string, callback: Parameters<typeof ipcMain.handle>[1])
     const hudOnly =
       channel === 'dictation:submit-audio' ||
       channel === 'hud:report-error' ||
+      channel === 'hud:sync' ||
       channel === 'hud:ready' ||
       channel === 'hud:chunk' ||
       channel === 'hud:levels';
@@ -612,6 +616,7 @@ function registerIpcHandlers(): void {
     },
   );
 
+  handle('hud:sync', () => updateMicrophone());
   handle('hud:ready', (_, id: string) => {
     if (!isRecording || recording?.id !== id || recordingStarted) return;
     recordingStarted = Date.now();
@@ -874,14 +879,15 @@ async function runSmokeTest(): Promise<void> {
     });
 
     await Promise.all([loadMain, loadHud, mlService.ping()]);
+    await mlService.engine.call({ type: 'check-detector' });
     // Exercise the sandboxed preload and real IPC, including role separation.
     if (!mainWindow || !hudWindow) throw new Error('Missing window');
     const [studioReady, hudReady] = await Promise.all([
       mainWindow.webContents.executeJavaScript(
-        '(async () => { const api = window.sozyaz; return !api.submitAudio && !!(await api.getSettings()).uiLanguage })()',
+        '(async () => { const api = window.sozyaz; return !api.submitAudio && !api.reportReady && !api.reportChunk && !api.onMicrophone && !!(await api.getSettings()).uiLanguage })()',
       ),
       hudWindow.webContents.executeJavaScript(
-        "typeof window.sozyaz?.submitAudio === 'function' && !window.sozyaz.getHistory && !window.sozyaz.updateSettings && !window.sozyaz.detectProgram",
+        "typeof window.sozyaz?.submitAudio === 'function' && typeof window.sozyaz.reportReady === 'function' && typeof window.sozyaz.reportChunk === 'function' && !window.sozyaz.getHistory && !window.sozyaz.updateSettings && !window.sozyaz.detectProgram",
       ),
     ]);
     if (!studioReady || !hudReady) throw new Error('Invalid preload surface');
@@ -1061,7 +1067,6 @@ async function bootstrap(): Promise<void> {
   mainWindow = createMainWindow(createAppIconImage(false));
   wireMainWindowEvents(mainWindow);
   hudWindow = createHudWindow();
-  hudWindow.webContents.on('did-finish-load', () => updateMicrophone());
   hudWindow.webContents.on('render-process-gone', () => {
     if (isQuitting) return;
     cancelRecording();

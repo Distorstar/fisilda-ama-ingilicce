@@ -45,6 +45,7 @@ type EditorOptions = Pick<
 >;
 type WorkerRequest =
   | { requestId: string; type: 'ping' }
+  | { requestId: string; type: 'check-detector' }
   | { requestId: string; type: 'download-model'; modelId: ModelId }
   | { requestId: string; type: 'load-model'; modelId: ModelId; modelCacheDir?: string }
   | { requestId: string; type: 'unload-model'; modelId: ModelId }
@@ -386,6 +387,11 @@ function createThrottledReporter(modelId: ModelId) {
 
 async function handleRequest(msg: WorkerRequest): Promise<unknown> {
   switch (msg.type) {
+    case 'check-detector': {
+      const silence = await detector.speech(new Float32Array(16000));
+      if (silence.length) throw new Error('Invalid speech detector');
+      return { ok: true };
+    }
     case 'ping': {
       return { ok: true, cacheDir: env.cacheDir, bundledModelsDir: env.localModelPath };
     }

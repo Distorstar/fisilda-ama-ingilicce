@@ -28,7 +28,12 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const api: SozyazApi = {
   detectProgram: () => ipcRenderer.invoke('profiles:detect'),
   onLevels: (listener) => subscribe('dictation:levels', listener),
-  onMicrophone: (listener) => subscribe('hud:microphone', listener),
+  onMicrophone: (listener) => {
+    // Subscribe before asking for preferences, including on HUD reload.
+    const unsubscribe = subscribe('hud:microphone', listener);
+    void ipcRenderer.invoke('hud:sync');
+    return unsubscribe;
+  },
   reportReady: (id) => ipcRenderer.invoke('hud:ready', id),
   reportChunk: (id, samples) => ipcRenderer.invoke('hud:chunk', id, samples),
   reportLevels: (id, levels) => ipcRenderer.invoke('hud:levels', { id, levels }),

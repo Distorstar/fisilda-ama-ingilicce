@@ -57,6 +57,10 @@ describe('Inference isolation', () => {
     expect(workers[0].kill).not.toHaveBeenCalled();
     workers[0].emit('message', { type: 'response', ok: true, requestId: 1 });
     await pending;
+    engine.setRecording(true);
+    vi.advanceTimersByTime(61000);
+    expect(workers[0].kill).not.toHaveBeenCalled();
+    engine.setRecording(false);
     vi.advanceTimersByTime(60000);
     expect(workers[0].kill).toHaveBeenCalledOnce();
   });
