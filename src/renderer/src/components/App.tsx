@@ -141,7 +141,12 @@ export function App() {
                     'OPUS-MT kullanılamadı. Whisper doğrudan çevirdi.',
                     'OPUS-MT was unavailable. Whisper translated directly.',
                   )
-                : '',
+                : r.editorFallback
+                  ? translate(
+                      'Düzenleyici kullanılamadı veya metnin anlamı değişti. Kurallar uygulandı.',
+                      'The editor was unavailable or changed a protected detail. Kept rule-based cleanup.',
+                    )
+                  : '',
         );
         setResult(r);
         if (r.source === 'studio-test' || r.pasteMethod === 'studio-scratchpad') {
@@ -195,7 +200,9 @@ export function App() {
     }
   }
 
-  const llmReady = models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel);
+  const llmReady =
+    settings.editor !== 'qwen' ||
+    models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel);
   const translatorReady = models.some((m) => m.kind === 'translation' && m.downloaded);
   const visible = effectiveSettings(settings);
   const editWriting = (patch: Partial<AppSettings>) => update(writingPatch(settings, patch));

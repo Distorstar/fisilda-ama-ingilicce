@@ -1,3 +1,4 @@
+import { editorNames, OutputOptions } from './OutputOptions';
 import { useEffect, useState } from 'react';
 import type {
   AppProfile,
@@ -308,7 +309,7 @@ function Editor({
             <option value="off">{t('Kapalı', 'Off')}</option>
             <option value="rules-only">{t('Akıllı kurallar', 'Smart rules')}</option>
             <option value="rules-and-llm" disabled={!llmReady}>
-              {t('Kurallar + Qwen', 'Rules + Qwen')}
+              {t('Kurallar + ', 'Rules + ') + editorNames[settings.editor]}
             </option>
           </select>
         </label>
@@ -366,6 +367,22 @@ function Editor({
         />
         {t('Bu profili geçmişe kaydetme', 'Exclude this profile from history')}
       </label>
+      <details className="profile-options">
+        <summary>
+          {t(
+            'İstem düzeni, talimatlar ve yapıştırma',
+            'Prompt structure, instructions and paste keys',
+          )}
+        </summary>
+        <OutputOptions
+          value={draft}
+          profile
+          mac={caps.platform === 'darwin'}
+          disabled={locked}
+          change={change}
+          restore={settings.restoreClipboard}
+        />
+      </details>
       {draft.mode === 'tr-to-en' && !translatorReady && (
         <p>
           {t(
@@ -423,6 +440,7 @@ export function Profiles(props: Props) {
       ...(name
         ? {
             cleanupTier: 'rules-only',
+            structure: tone === 'prompt',
             selfCorrections: true,
             mode: 'tr-to-en',
             translation: translatorReady ? 'source' : 'direct',

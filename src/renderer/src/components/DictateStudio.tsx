@@ -1,3 +1,4 @@
+import { editorNames } from './OutputOptions';
 import { ProfilePicker, TonePicker } from './Profiles';
 import { useEffect, useState } from 'react';
 import type {
@@ -124,9 +125,12 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
             </>
           )}
           {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
-          {preview.finalText} ·{' '}
+          {preview.editorFallback && (
+            <b>{t('Düzenleyici kullanılamadı · ', 'Editor skipped · ')}</b>
+          )}
+          <span className="prompt-preview">{preview.finalText}</span> ·{' '}
           {preview.usedLlm
-            ? 'Qwen'
+            ? editorNames[settings.editor]
             : preview.correctedSource
               ? 'OPUS-MT'
               : settings.cleanupTier === 'off'
@@ -541,7 +545,9 @@ export function DictateStudio({
           >
             <option value="off">{t('Kapalı', 'Off')}</option>
             <option value="rules-only">{t('Akıllı kurallar', 'Smart rules')}</option>
-            <option value="rules-and-llm">{t('Kurallar + Qwen', 'Rules + Qwen')}</option>
+            <option value="rules-and-llm">
+              {t('Kurallar + ', 'Rules + ') + editorNames[settings.editor]}
+            </option>
           </select>
         </label>
         <button

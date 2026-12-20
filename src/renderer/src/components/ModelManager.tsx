@@ -41,7 +41,9 @@ export function ModelManager({
         ? m.id === settings.whisperModel
         : m.kind === 'translation'
           ? settings.translation === 'source'
-          : m.id === settings.cleanupLlmModel && settings.cleanupTier === 'rules-and-llm';
+          : settings.editor === 'qwen' &&
+            m.id === settings.cleanupLlmModel &&
+            settings.cleanupTier === 'rules-and-llm';
     const active = selected && m.downloaded;
     const pct = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
     const activate = () =>
@@ -51,6 +53,7 @@ export function ModelManager({
           : m.kind === 'translation'
             ? { translation: 'source' }
             : {
+                editor: 'qwen',
                 cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
                 cleanupTier: 'rules-and-llm',
               },
