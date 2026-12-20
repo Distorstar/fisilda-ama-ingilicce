@@ -1,4 +1,20 @@
-# Sözyaz 0.4.0 · Denetim notları
+# Sözyaz 0.5.0 · Denetim notları
+
+20 Aralık 2026 · Başlangıç sürümü [d6f5ae2](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/d6f5ae20fb06327443fe34f208aba4b311f38c40)
+
+| Alan | Değişiklik ve doğrulama |
+| --- | --- |
+| Süreç yalıtımı | Ses motoru ayrı bir Electron sürecinde çalışır. Model yüklenirken iptal ve çıkışla tekrarlanan kapanma hatası için üç deneme temiz sonuçlandı. Yükleme sırasında süreç sonlandırıldığında yeni süreç CPU’da yüklemeyi tamamladı. İndirmeler ve iptal edilen işler yeniden başlatılmaz. |
+| Mikrofon | Hazır sinyali ilk ses paketine bağlıdır. İsteğe bağlı bekleme modu cihazı açık tutar. Boşta ses biriktirmez. Silero v5 ağ bağlantısı gerektirmez. Sessizlik ve sürekli ton testleri gerçek modelle yapılır. Model çalışamazsa enerji eşiği kullanılır. |
+| Ara döküm | Kayıt kimliği, üst süre sınırı, paket boyutu ve örneklerin son kayıtla uyumu denetlenir. Kısmi sonuç dış uygulamaya yapıştırılmaz. Yaklaşık 20 saniyelik sanal mikrofon denemesinde dört talimat ve iki sayı düzeltmesi korundu. |
+| Çeviri | OPUS-MT, Next.js ve API ifadelerini bozduğunda yalnızca ilgili cümle geçici sayısal yer tutucularla tekrar çevrilir. Yer tutucuların kaybı, fazlası veya sıra değişimi durumunda ikinci yanıt reddedilir. Asıl sayılar ve adlar yeniden denetlenir. Şüpheli sonuçlar otomatik olarak yapıştırılmaz. |
+| Yerel düzenleyici | Yalnızca kullanıcının seçtiği Ollama ve LM Studio için 127.0.0.1 üzerinde 11434 ve 1234 numaralı sabit bağlantı noktaları kullanılır. Yönlendirme izlenmez. Zaman aşımı 20 saniye, yanıt sınırı 64 KiB’dir. Sunucunun kendisi güvenilir olmalıdır. Testlerde sunucu yanıtları taklit edilmiştir. |
+| İşletim sistemi | Oturum açılışında başlatma ve arka planda çalışma varsayılan olarak kapalıdır. Linux başlangıç girdisi yalnızca paketlenmiş uygulamada, kullanıcının ayarıyla değişir. Yapıştırma seçenekleri önceden tanımlı tuşlarla sınırlıdır. |
+| Kapsam | Linux x64 üzerinde 128 test, tür denetimi, üretim derlemesi, Electron açılışı ve paketli uygulama denendi. Üretim bağımlılıklarının npm denetiminde bilinen açık bildirilmedi. GPU hızlandırması, fiziksel mikrofon, Windows ve macOS’te oturum açılışı ve uygulamalar arası yapıştırma donanım üzerinde doğrulanmadı. |
+
+[Silero VAD lisansı](docs/SILERO-LICENSE.txt) · Model sabitlenmiş @ricky0123/vad-web paketinden alınır.
+
+## Sözyaz 0.4.0 · Önceki denetim
 
 20 Aralık 2026 · Başlangıç sürümü [476fd0d](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/476fd0d8a42c577876b48d10f58d3640ae07c410)
 
