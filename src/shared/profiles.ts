@@ -10,9 +10,28 @@ export function programKey(program: string) {
 export const validProgram = (program: string) =>
   program.length <= 128 && /^[\p{L}\p{M}\p{N}_. +()-]+$/u.test(program) && !!programKey(program);
 export function profileSettings(s: ProfileSettings): ProfileSettings {
-  const { tone, selfCorrections, mode, sameLanguageSource, cleanupTier, autoPaste, translation } =
-    s;
-  return { tone, selfCorrections, mode, sameLanguageSource, cleanupTier, autoPaste, translation };
+  const {
+    tone,
+    selfCorrections,
+    mode,
+    sameLanguageSource,
+    cleanupTier,
+    autoPaste,
+    translation,
+    instructions,
+    structure,
+  } = s;
+  return {
+    tone,
+    selfCorrections,
+    mode,
+    sameLanguageSource,
+    cleanupTier,
+    autoPaste,
+    translation,
+    instructions,
+    structure,
+  };
 }
 
 export function selectProfile(settings: AppSettings, program?: string) {

@@ -201,6 +201,16 @@ export class MlService extends EventEmitter {
     }
   }
 
+  private editingOptions(s: AppSettings) {
+    return {
+      editor: s.editor,
+      editorModel: s.editorModel,
+      instructions: s.instructions,
+      structure: s.structure,
+      terms: s.terms,
+      technical: s.technical,
+    };
+  }
   private async translationOptions(settings: AppSettings) {
     if (settings.mode !== 'tr-to-en' || settings.translation === 'direct') return {};
     const loc = await this.resolveModelLocation(TRANSLATOR);
@@ -240,6 +250,7 @@ export class MlService extends EventEmitter {
 
     const result = await this.engine.call<Omit<TranscribeAndCleanResult, 'trimmedDurationMs'>>({
       type: 'transcribe-and-clean',
+      ...this.editingOptions(settings),
       ...(await this.translationOptions(settings)),
       samplesBuffer: transferBuffer,
       prefix: prefix?.text,
@@ -282,6 +293,7 @@ export class MlService extends EventEmitter {
     const llmLoc = await this.resolveModelLocation(cleanupLlmModel);
     return this.engine.call<CleanupPreviewResult>({
       type: 'test-cleanup',
+      ...this.editingOptions(settings),
       ...(await this.translationOptions({ ...settings, mode })),
       tone: settings.tone,
       selfCorrections: settings.selfCorrections,

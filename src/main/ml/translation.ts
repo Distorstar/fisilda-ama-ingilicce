@@ -75,6 +75,26 @@ export function reviewTranslation(source: string, english: string) {
     !/\b(?:only|just|solely|exclusively)\b/i.test(english)
   )
     return true;
+  if (!without && /\b(?:do not|never|without)\b|n['’]t\b/i.test(english)) return true;
+  // Check high-impact directions, paired actions and common output constraints.
+  for (const [trPattern, enPattern] of [
+    [/(?:artır|arttır|yükselt)(?!\p{L})/iu, /\b(?:decrease|lower|reduce|shrink)\b/i],
+    [/(?:azalt|düşür)(?!\p{L})/iu, /\b(?:increase|raise|grow)\b/i],
+    [/(?<!\p{L})en fazla(?!\p{L})/iu, /\bat least\b/i],
+    [/(?<!\p{L})en az(?!\p{L})/iu, /\bat most\b/i],
+  ])
+    if (trPattern.test(lower) && enPattern.test(english)) return true;
+  for (const [action, translation] of [
+    [/(?<!\p{L})testleri çalıştır(?!\p{L})/u, /\b(?:test|tests|testing|suite)\b/i],
+    [
+      /(?<!\p{L})(?:açıkla|anlat)(?!\p{L})/u,
+      /\b(?:explain|describe|tell|explanation|outline|clarify|detail)\b/i,
+    ],
+    [/(?<!\p{L})özetle(?!\p{L})/u, /\b(?:summari[sz]e|summary|sum up|outline|recap)\b/i],
+    [/(?<!\p{L})en az(?!\p{L})/u, /\b(?:at least|minimum|no fewer|or more)\b/i],
+    [/(?<!\p{L})en fazla(?!\p{L})/u, /\b(?:at most|maximum|no more|up to|or fewer)\b/i],
+  ])
+    if (action.test(lower) && !translation.test(english)) return true;
   return source.length > 50 && english.length < source.length * 0.3;
 }
 
@@ -82,7 +102,13 @@ export async function translateSource(
   source: string,
   translate: (part: string) => Promise<string>,
   flag: () => void = () => {},
-) {
+): Promise<string> {
+  if (source.includes('\n\n')) {
+    const paragraphs = [];
+    for (const paragraph of source.split(/\n\n+/u))
+      paragraphs.push(await translateSource(paragraph, translate, flag));
+    return paragraphs.join('\n\n');
+  }
   const english: string[] = [];
   for (const part of translationChunks(source)) {
     // Common format requests are easily mistranslated as physical printouts.

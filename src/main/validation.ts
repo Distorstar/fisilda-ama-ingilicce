@@ -1,3 +1,4 @@
+import { validLocalModel } from './ml/localEditor';
 import { profileConflict, profileSettings, validProgram } from '../shared/profiles';
 import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
 import { MODEL_SPECS } from '../shared/models';
@@ -41,6 +42,11 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   incremental: bool,
   warmMicrophone: bool,
   sounds: bool,
+  editor: (v) => v === 'qwen' || v === 'ollama' || v === 'lmstudio',
+  editorModel: validLocalModel,
+  instructions: (v) => boundedText(v, 1000),
+  structure: bool,
+  technical: bool,
   profileId: (v) => v === 'default' || v === 'auto' || profileId(v),
   profiles: (v) => {
     if (!Array.isArray(v) || v.length > 40 || new Set(v.map((p) => p?.id)).size !== v.length)
@@ -103,7 +109,12 @@ export function readSettings(
 ): AppSettings {
   check(input && typeof input === 'object' && !Array.isArray(input));
   const result = { ...base };
-  for (const [key, value] of Object.entries(input)) {
+  for (const [key, raw] of Object.entries(input)) {
+    // Migrate stored profiles only. Live IPC must supply a complete, valid profile.
+    const value =
+      !strict && key === 'profiles' && Array.isArray(raw)
+        ? raw.map((p) => ({ instructions: '', structure: false, ...p }))
+        : raw;
     const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
     if (strict) check(valid);
     if (valid) Object.assign(result, { [key]: value });

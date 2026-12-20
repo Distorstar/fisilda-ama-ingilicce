@@ -1,3 +1,6 @@
+import { editLocally } from './localEditor';
+import { vocabulary, structurePrompt, lostNames } from '../cleanup/prompt';
+import type { AppSettings } from '../../shared/types';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
 import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
@@ -36,12 +39,16 @@ interface WorkerInitData {
   bundledModelsDir?: string;
 }
 
+type EditorOptions = Pick<
+  AppSettings,
+  'instructions' | 'structure' | 'editor' | 'editorModel' | 'technical' | 'terms'
+>;
 type WorkerRequest =
   | { requestId: string; type: 'ping' }
   | { requestId: string; type: 'download-model'; modelId: ModelId }
   | { requestId: string; type: 'load-model'; modelId: ModelId; modelCacheDir?: string }
   | { requestId: string; type: 'unload-model'; modelId: ModelId }
-  | {
+  | (EditorOptions & {
       requestId: string;
       type: 'transcribe-and-clean';
       samplesBuffer: ArrayBuffer;
@@ -60,8 +67,8 @@ type WorkerRequest =
       cleanupLlmModel: CleanupLlmModelId;
       llmCacheDir?: string;
       llmDownloaded: boolean;
-    }
-  | {
+    })
+  | (EditorOptions & {
       requestId: string;
       type: 'test-cleanup';
       text: string;
@@ -76,7 +83,7 @@ type WorkerRequest =
       cleanupLlmModel: CleanupLlmModelId;
       llmCacheDir?: string;
       llmDownloaded: boolean;
-    };
+    });
 
 const port = parentPort ?? process.parentPort;
 const [root, bundle, preference, vadPath] = process.argv.slice(-4);
@@ -317,16 +324,25 @@ async function runLlmPolish(
   draftText: string,
   mode: DictationMode,
   modelId: CleanupLlmModelId,
-  style: WritingStyle,
+  style: WritingStyle & EditorOptions,
   llmCacheDir = cacheDir,
 ): Promise<{ text: string; usedLlm: boolean }> {
   const wordCount = draftText.split(/\s+/).filter(Boolean).length;
+  const messages = buildCleanupChatMessages(draftText, mode, style);
+  if (style.editor === 'ollama' || style.editor === 'lmstudio') {
+    if (draftText.length > 8000) return { text: draftText, usedLlm: false };
+    const reply = await editLocally(style.editor, style.editorModel, [
+      messages[0],
+      messages[messages.length - 1],
+    ]);
+    const result = validateCleanedOutputWithMeta(reply, draftText);
+    return { text: result.text, usedLlm: result.accepted };
+  }
   if (wordCount < 2 || draftText.length > 700) {
     return { text: draftText, usedLlm: false };
   }
 
   const generator = await ensureLlmLoaded(modelId, false, llmCacheDir);
-  const messages = buildCleanupChatMessages(draftText, mode, style);
   const maxNewTokens = Math.min(256, Math.max(48, Math.ceil(draftText.length * 0.65)));
 
   const output = await generator(messages, {
@@ -487,10 +503,14 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       let draft = rawWhisperText;
       if (draft && useSource && msg.translationCacheDir) {
         const source = processText
-          ? deterministicSmartCleanup(draft, {
-              targetLanguage: 'turkish',
-              selfCorrections: msg.selfCorrections,
-            })
+          ? vocabulary(
+              deterministicSmartCleanup(draft, {
+                targetLanguage: 'turkish',
+                selfCorrections: msg.selfCorrections,
+              }),
+              msg.terms,
+              msg.technical,
+            )
           : draft;
         try {
           const model = await loadTranslator(msg.translationCacheDir);
@@ -498,7 +518,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             source,
             async (part) => {
               const result = await model(part, { max_new_tokens: 300, do_sample: false });
-              return (result[0] as { translation_text: string }).translation_text;
+              const output = (result[0] as { translation_text: string }).translation_text;
+              return processText ? vocabulary(output, [], msg.technical) : output;
             },
             () => {
               info.needsReview = true;
@@ -519,28 +540,45 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             selfCorrections: msg.selfCorrections,
           })
         : draft;
-      let finalText = stage1Text;
+      let finalText = vocabulary(
+        stage1Text,
+        info.correctedSource ? [] : msg.terms,
+        processText && msg.technical !== false,
+      );
+      if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms))
+        info.needsReview = true;
       let usedLlm = false;
       if (
         msg.cleanupTier === 'rules-and-llm' &&
         (fromAudio || msg.useLlm) &&
-        msg.llmDownloaded &&
-        stage1Text &&
+        finalText &&
         !info.needsReview
       ) {
         try {
+          if (!msg.llmDownloaded && (!msg.editor || msg.editor === 'qwen'))
+            throw new Error('Missing model');
           const polished = await runLlmPolish(
-            stage1Text,
+            finalText,
             msg.mode,
             msg.cleanupLlmModel,
             msg,
             msg.llmCacheDir || cacheDir,
           );
-          finalText = polished.text;
-          usedLlm = polished.usedLlm;
+          if (polished.usedLlm && !lostNames(finalText, polished.text, msg.terms)) {
+            finalText = polished.text;
+            usedLlm = true;
+          }
         } catch {
           // Keep the local rules result if the optional editor fails.
         }
+        if (!usedLlm) info.editorFallback = true;
+      }
+      if (processText && msg.structure && msg.tone === 'prompt') {
+        finalText = structurePrompt(
+          finalText,
+          targetLanguage === 'turkish' ||
+            (targetLanguage === 'auto' && /[ıİğĞüÜşŞçÇöÖ]/u.test(finalText)),
+        );
       }
       return {
         ...info,

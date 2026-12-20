@@ -1,7 +1,7 @@
 import { foregroundApp } from './foreground';
 import { effectiveSettings, selectProfile, writingPatch } from '../shared/profiles';
 import { existsSync, mkdirSync } from 'node:fs';
-import { textFor, modeLabel, applyTerms } from '../shared/text';
+import { textFor, modeLabel } from '../shared/text';
 import { audioSamples, Dictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
@@ -436,7 +436,7 @@ function registerIpcHandlers(): void {
         const fallback = (s: Pick<AppSettings, 'translation' | 'cleanupTier'>) =>
           modelId === TRANSLATOR
             ? { translation: 'direct' as const }
-            : s.cleanupTier === 'rules-and-llm'
+            : currentSettings.editor === 'qwen' && s.cleanupTier === 'rules-and-llm'
               ? { cleanupTier: 'rules-only' as const }
               : {};
         return mlService.listModels(
@@ -544,7 +544,7 @@ function registerIpcHandlers(): void {
         payload.spokenLanguage ?? settings.sameLanguageSource,
       );
       check(!payload.translateSource || !preview.directFallback);
-      return { ...preview, finalText: applyTerms(preview.finalText, settings.terms) };
+      return preview;
     },
   );
 
@@ -644,7 +644,6 @@ function registerIpcHandlers(): void {
       if (recording !== job) return;
       const result = await mlService.transcribeAndClean(pcm, settings, prefix);
       if (recording !== job) return;
-      result.finalText = applyTerms(result.finalText, settings.terms);
 
       if (result.empty || !result.finalText.trim()) {
         refreshTray();
@@ -706,7 +705,8 @@ function registerIpcHandlers(): void {
           finalText: result.finalText,
           usedLlm: result.usedLlm,
           whisperModel: settings.whisperModel,
-          cleanupLlmModel: result.usedLlm ? settings.cleanupLlmModel : undefined,
+          cleanupLlmModel:
+            result.usedLlm && settings.editor === 'qwen' ? settings.cleanupLlmModel : undefined,
           durationMs: result.durationMs,
           audioDurationMs: Math.round(pcm.length / 16),
           pasted: pasteOutcome.pasted,
@@ -755,6 +755,7 @@ function registerIpcHandlers(): void {
         correctedSource: result.correctedSource,
         needsReview: result.needsReview,
         directFallback: result.directFallback,
+        editorFallback: result.editorFallback,
         finalText: result.finalText,
         rawWhisperText: result.rawWhisperText,
         stage1Text: result.stage1Text,

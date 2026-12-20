@@ -43,6 +43,8 @@ export type ProfileSettings = Pick<
   | 'sameLanguageSource'
   | 'cleanupTier'
   | 'autoPaste'
+  | 'instructions'
+  | 'structure'
 >;
 export interface AppProfile extends ProfileSettings {
   id: string;
@@ -57,6 +59,11 @@ export interface AppSettings extends WritingStyle {
   incremental: boolean;
   warmMicrophone: boolean;
   sounds: boolean;
+  editor: 'qwen' | 'ollama' | 'lmstudio';
+  editorModel: string;
+  structure: boolean;
+  instructions: string;
+  technical: boolean;
   profiles: AppProfile[];
   profileId: string;
   uiLanguage: UiLanguage;
@@ -85,6 +92,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   incremental: true,
   warmMicrophone: false,
   sounds: false,
+  editor: 'qwen',
+  editorModel: 'qwen3:8b',
+  structure: false,
+  instructions: '',
+  technical: true,
   profiles: [],
   profileId: 'auto',
   tone: 'natural',
@@ -205,6 +217,7 @@ export interface TranslationInfo {
   correctedSource?: string;
   needsReview?: boolean;
   directFallback?: boolean;
+  editorFallback?: boolean;
 }
 
 export interface DictationCompletedEvent extends TranslationInfo {
