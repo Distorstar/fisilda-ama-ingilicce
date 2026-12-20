@@ -10,6 +10,7 @@ import {
 } from '@huggingface/transformers';
 import { getModelSpec, isWhisperModel } from '../../shared/models';
 import type {
+  WritingStyle,
   CleanupLlmModelId,
   CleanupTier,
   DictationMode,
@@ -41,6 +42,8 @@ type WorkerRequest =
       samplesBuffer: ArrayBuffer;
       lowEnergy: boolean;
       mode: DictationMode;
+      tone: WritingStyle['tone'];
+      selfCorrections: boolean;
       sameLanguageSource: SpokenLanguage;
       cleanupTier: CleanupTier;
       whisperModel: WhisperModelId;
@@ -54,7 +57,10 @@ type WorkerRequest =
       type: 'test-cleanup';
       text: string;
       mode: DictationMode;
+      tone: WritingStyle['tone'];
+      selfCorrections: boolean;
       spokenLanguage?: SpokenLanguage;
+      cleanupTier: CleanupTier;
       useLlm: boolean;
       cleanupLlmModel: CleanupLlmModelId;
       llmCacheDir?: string;
@@ -162,9 +168,18 @@ async function ensureWhisperLoaded(
       cache_dir: targetCacheDir,
       dtype: spec.dtype as never,
       device: 'cpu',
-      session_options: { intraOpNumThreads: Math.min(8, availableParallelism()), interOpNumThreads: 1 },
+      session_options: {
+        intraOpNumThreads: Math.min(8, availableParallelism()),
+        interOpNumThreads: 1,
+      },
       progress_callback: onProgress
-        ? (info: { status?: string; file?: string; progress?: number; loaded?: number; total?: number }) => {
+        ? (info: {
+            status?: string;
+            file?: string;
+            progress?: number;
+            loaded?: number;
+            total?: number;
+          }) => {
             onProgress({
               modelId,
               status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
@@ -212,7 +227,13 @@ async function ensureLlmLoaded(
       dtype: spec.dtype as never,
       device: 'cpu',
       progress_callback: onProgress
-        ? (info: { status?: string; file?: string; progress?: number; loaded?: number; total?: number }) => {
+        ? (info: {
+            status?: string;
+            file?: string;
+            progress?: number;
+            loaded?: number;
+            total?: number;
+          }) => {
             onProgress({
               modelId,
               status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
@@ -237,6 +258,7 @@ async function runLlmPolish(
   draftText: string,
   mode: DictationMode,
   modelId: CleanupLlmModelId,
+  style: WritingStyle,
   llmCacheDir = cacheDir,
 ): Promise<{ text: string; usedLlm: boolean }> {
   const wordCount = draftText.split(/\s+/).filter(Boolean).length;
@@ -245,7 +267,7 @@ async function runLlmPolish(
   }
 
   const generator = await ensureLlmLoaded(modelId, false, llmCacheDir);
-  const messages = buildCleanupChatMessages(draftText, mode);
+  const messages = buildCleanupChatMessages(draftText, mode, style);
   const maxNewTokens = Math.min(256, Math.max(48, Math.ceil(draftText.length * 0.65)));
 
   const output = await generator(messages, {
@@ -254,8 +276,9 @@ async function runLlmPolish(
   });
 
   const first = Array.isArray(output) ? output[0] : output;
-  const generated = (first as { generated_text?: Array<{ role: string; content: string }> | string })
-    ?.generated_text;
+  const generated = (
+    first as { generated_text?: Array<{ role: string; content: string }> | string }
+  )?.generated_text;
 
   let reply = '';
   if (Array.isArray(generated)) {
@@ -303,7 +326,11 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         await writeReadyMarker(msg.modelId);
         port.postMessage({
           type: 'download-progress',
-          event: { modelId: msg.modelId, status: 'ready', progress: 100 } satisfies DownloadProgressEvent,
+          event: {
+            modelId: msg.modelId,
+            status: 'ready',
+            progress: 100,
+          } satisfies DownloadProgressEvent,
         });
         return { downloaded: true };
       } catch (error) {
@@ -365,9 +392,10 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       }
 
       const rawOutput = (await asr(samples, whisperOptions)) as
-        | { text?: string }
-        | Array<{ text?: string }>;
-      const rawText = Array.isArray(rawOutput) ? (rawOutput[0]?.text ?? '') : (rawOutput?.text ?? '');
+        { text?: string } | Array<{ text?: string }>;
+      const rawText = Array.isArray(rawOutput)
+        ? (rawOutput[0]?.text ?? '')
+        : (rawOutput?.text ?? '');
       const rawWhisperText = rawText.trim();
 
       if (!rawWhisperText || isKnownWhisperSilenceHallucination(rawWhisperText, msg.lowEnergy)) {
@@ -392,9 +420,12 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         };
       }
 
-      const targetLanguage =
-        msg.mode === 'tr-to-en' ? 'english' : msg.sameLanguageSource;
-      const stage1Text = deterministicSmartCleanup(rawWhisperText, { targetLanguage });
+      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : msg.sameLanguageSource;
+      const stage1Text = deterministicSmartCleanup(rawWhisperText, {
+        targetLanguage,
+        tone: msg.tone,
+        selfCorrections: msg.selfCorrections,
+      });
 
       let finalText = stage1Text;
       let usedLlm = false;
@@ -405,6 +436,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             stage1Text,
             msg.mode,
             msg.cleanupLlmModel,
+            msg,
             msg.llmCacheDir || cacheDir,
           );
           finalText = polished.text;
@@ -428,18 +460,25 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
 
     case 'test-cleanup': {
       const startedAt = Date.now();
-      const targetLanguage =
-        msg.mode === 'tr-to-en' ? 'english' : (msg.spokenLanguage ?? 'auto');
-      const stage1Text = deterministicSmartCleanup(msg.text, { targetLanguage });
+      const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : (msg.spokenLanguage ?? 'auto');
+      const stage1Text =
+        msg.cleanupTier === 'off'
+          ? msg.text
+          : deterministicSmartCleanup(msg.text, {
+              targetLanguage,
+              tone: msg.tone,
+              selfCorrections: msg.selfCorrections,
+            });
       let finalText = stage1Text;
       let usedLlm = false;
 
-      if (msg.useLlm && msg.llmDownloaded && stage1Text) {
+      if (msg.cleanupTier !== 'off' && msg.useLlm && msg.llmDownloaded && stage1Text) {
         try {
           const polished = await runLlmPolish(
             stage1Text,
             msg.mode,
             msg.cleanupLlmModel,
+            msg,
             msg.llmCacheDir || cacheDir,
           );
           finalText = polished.text;

@@ -26,7 +26,14 @@ export interface Term {
   written: string;
 }
 
-export interface AppSettings {
+export type Tone = 'natural' | 'prompt' | 'formal' | 'casual';
+
+export interface WritingStyle {
+  tone: Tone;
+  selfCorrections: boolean;
+}
+
+export interface AppSettings extends WritingStyle {
   uiLanguage: UiLanguage;
   terms: Term[];
   paragraph: boolean;
@@ -46,6 +53,8 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uiLanguage: 'tr',
+  tone: 'natural',
+  selfCorrections: true,
   terms: [],
   paragraph: false,
   mode: 'tr-to-en',

@@ -486,6 +486,7 @@ function registerIpcHandlers(): void {
         payload.mode,
         payload.useLlm,
         settings.cleanupLlmModel,
+        settings,
         payload.spokenLanguage ?? settings.sameLanguageSource,
       );
       return { ...preview, finalText: applyTerms(preview.finalText, settings.terms) };

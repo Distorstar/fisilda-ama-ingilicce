@@ -52,7 +52,7 @@ function Preview({ settings }: { settings: AppSettings }) {
   const t = useText();
   const [input, setInput] = useState(
     settings.mode === 'tr-to-en'
-      ? 'Uh, review the api, no sorry, the backend logs.'
+      ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
       : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
   );
   const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
@@ -366,6 +366,32 @@ export function DictateStudio({
 
       <div className="tools">
         <label>
+          {t('Üslup', 'Tone')}
+          <select
+            id="tone"
+            disabled={busy || settings.cleanupTier === 'off'}
+            value={settings.tone}
+            onChange={(e) => void update({ tone: e.target.value as AppSettings['tone'] })}
+          >
+            <option value="natural">{t('Doğal', 'Natural')}</option>
+            <option value="prompt">{t('AI istemi', 'AI prompt')}</option>
+            <option value="formal">{t('Resmî', 'Professional')}</option>
+            <option value="casual">{t('Samimi', 'Casual')}</option>
+          </select>
+        </label>
+        <button
+          className="flat"
+          role="switch"
+          aria-checked={settings.selfCorrections}
+          disabled={busy || settings.cleanupTier === 'off'}
+          onClick={() => void update({ selfCorrections: !settings.selfCorrections })}
+        >
+          {t('Son söylediğimi kullan', 'Keep spoken corrections')}
+          <span className="switch" />
+        </button>
+      </div>
+      <div className="tools">
+        <label>
           {t('Temizleme', 'Cleanup')}
           <select
             value={settings.cleanupTier}
@@ -413,6 +439,8 @@ export function DictateStudio({
           settings.mode +
           settings.sameLanguageSource +
           settings.cleanupTier +
+          settings.tone +
+          settings.selfCorrections +
           JSON.stringify(settings.terms)
         }
         settings={settings}

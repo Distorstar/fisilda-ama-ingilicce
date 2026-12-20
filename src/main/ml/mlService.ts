@@ -294,6 +294,8 @@ export class MlService extends EventEmitter {
         mode: settings.mode,
         sameLanguageSource: settings.sameLanguageSource,
         cleanupTier: settings.cleanupTier,
+        tone: settings.tone,
+        selfCorrections: settings.selfCorrections,
         whisperModel: settings.whisperModel,
         whisperCacheDir: whisperLoc.cacheRootDir,
         cleanupLlmModel: settings.cleanupLlmModel,
@@ -314,11 +316,15 @@ export class MlService extends EventEmitter {
     mode: DictationMode,
     useLlm: boolean,
     cleanupLlmModel: CleanupLlmModelId,
+    settings: AppSettings,
     spokenLanguage?: AppSettings['sameLanguageSource'],
   ): Promise<CleanupPreviewResult> {
     const llmLoc = await this.resolveModelLocation(cleanupLlmModel);
     return this.callWorker<CleanupPreviewResult>({
       type: 'test-cleanup',
+      tone: settings.tone,
+      selfCorrections: settings.selfCorrections,
+      cleanupTier: settings.cleanupTier,
       text,
       mode,
       spokenLanguage,
