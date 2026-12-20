@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -161,6 +162,7 @@ async function ensureWhisperLoaded(
       cache_dir: targetCacheDir,
       dtype: spec.dtype as never,
       device: 'cpu',
+      session_options: { intraOpNumThreads: Math.min(8, availableParallelism()), interOpNumThreads: 1 },
       progress_callback: onProgress
         ? (info: { status?: string; file?: string; progress?: number; loaded?: number; total?: number }) => {
             onProgress({
@@ -238,7 +240,7 @@ async function runLlmPolish(
   llmCacheDir = cacheDir,
 ): Promise<{ text: string; usedLlm: boolean }> {
   const wordCount = draftText.split(/\s+/).filter(Boolean).length;
-  if (wordCount < 2) {
+  if (wordCount < 2 || draftText.length > 700) {
     return { text: draftText, usedLlm: false };
   }
 

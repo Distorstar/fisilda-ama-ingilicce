@@ -441,6 +441,13 @@ export function validateCleanedOutputWithMeta(
     }
   }
 
+  // Never let the optional editor silently rewrite quantities or code literals.
+  const protectedParts = (value: string) =>
+    value.match(/`[^`]+`|https?:\/\/[^\s]+|\d+(?:[.,]\d+)*/gu) ?? [];
+  if (JSON.stringify(protectedParts(cleaned)) !== JSON.stringify(protectedParts(baseFallback))) {
+    return { text: baseFallback, accepted: false };
+  }
+
   const maxAllowedLen = Math.max(Math.round(baseFallback.length * 2.2), baseFallback.length + 120);
   if (cleaned.length > maxAllowedLen) {
     return { text: baseFallback, accepted: false };

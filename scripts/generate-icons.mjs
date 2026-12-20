@@ -66,11 +66,11 @@ async function main() {
         continue;
       }
 
-      // Subtle warm obsidian gradient & hairline top highlight
+      // Subtle slate gradient & hairline top highlight
       const gradT = y / SIZE;
-      let r = Math.round(32 - gradT * 10);
-      let g = Math.round(31 - gradT * 9);
-      let b = Math.round(28 - gradT * 8);
+      let r = Math.round(27 - gradT * 10);
+      let g = Math.round(35 - gradT * 9);
+      let b = Math.round(42 - gradT * 8);
 
       // Subtle inner ring accent
       if (bgDist > -3.5 && bgDist <= 0) {
@@ -86,9 +86,9 @@ async function main() {
       }
 
       if (fgAlpha > 0) {
-        const barR = 224;
-        const barG = 90;
-        const barB = 58;
+        const barR = 130;
+        const barG = 234;
+        const barB = 208;
         r = Math.round(r * (1 - fgAlpha) + barR * fgAlpha);
         g = Math.round(g * (1 - fgAlpha) + barG * fgAlpha);
         b = Math.round(b * (1 - fgAlpha) + barB * fgAlpha);

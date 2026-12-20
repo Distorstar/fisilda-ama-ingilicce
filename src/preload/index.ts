@@ -1,3 +1,4 @@
+declare const location: { pathname: string };
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
@@ -7,7 +8,7 @@ import type {
   DictationMode,
   DictationSource,
   DownloadProgressEvent,
-  FisildaApi,
+  SozyazApi,
   HistoryEntry,
   HudPayload,
   ModelId,
@@ -24,7 +25,9 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
   };
 }
 
-const api: FisildaApi = {
+const api: SozyazApi = {
+  onLevels: (listener) => subscribe('dictation:levels', listener),
+  reportLevels: (id, levels) => ipcRenderer.invoke('hud:levels', { id, levels }),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch: Partial<AppSettings>) => ipcRenderer.invoke('settings:update', patch),
   resetSettings: () => ipcRenderer.invoke('settings:reset'),
@@ -51,14 +54,16 @@ const api: FisildaApi = {
     spokenLanguage?: SpokenLanguage,
   ) => ipcRenderer.invoke('cleanup:test', { text, mode, useLlm, spokenLanguage }),
 
-  submitAudio: (payload: AudioSubmitPayload) => ipcRenderer.invoke('dictation:submit-audio', payload),
-  reportHudError: (message: string, source: DictationSource) =>
-    ipcRenderer.invoke('hud:report-error', { message, source }),
+  submitAudio: (payload: AudioSubmitPayload) =>
+    ipcRenderer.invoke('dictation:submit-audio', payload),
+  reportHudError: (message, source, id) =>
+    ipcRenderer.invoke('hud:report-error', { message, source, id }),
 
   onHudState: (listener: (payload: HudPayload) => void) => subscribe('hud:state', listener),
-  onHudStartRecording: (listener: (payload: { source: DictationSource; deviceId: string }) => void) =>
-    subscribe('hud:start-recording', listener),
-  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) =>
+  onHudStartRecording: (
+    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
+  ) => subscribe('hud:start-recording', listener),
+  onHudStopRecording: (listener: (payload: { source: DictationSource; id: string }) => void) =>
     subscribe('hud:stop-recording', listener),
   onHudCancelRecording: (listener: () => void) => {
     const handler = () => listener();
@@ -79,4 +84,28 @@ const api: FisildaApi = {
   onNavigateTab: (listener: (tab: AppTabId) => void) => subscribe('app:navigate-tab', listener),
 };
 
-contextBridge.exposeInMainWorld('fisilda', api);
+const {
+  reportLevels,
+  submitAudio,
+  reportHudError,
+  onHudStartRecording,
+  onHudStopRecording,
+  onHudCancelRecording,
+  onHudState,
+  stopDictation,
+  cancelDictation,
+  ...studio
+} = api;
+const common = { onHudState, stopDictation, cancelDictation };
+const hud = {
+  reportLevels,
+  submitAudio,
+  reportHudError,
+  onHudStartRecording,
+  onHudStopRecording,
+  onHudCancelRecording,
+};
+contextBridge.exposeInMainWorld(
+  'sozyaz',
+  location.pathname.endsWith('/hud.html') ? { ...common, ...hud } : { ...common, ...studio },
+);

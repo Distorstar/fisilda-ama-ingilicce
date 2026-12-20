@@ -1,8 +1,8 @@
 {
-  "name": "fisilda-ama-ingilicce",
-  "productName": "Fisilda",
-  "version": "0.2.0",
-  "description": "%100 çevrimdışı, Türkçe konuşup temiz İngilizce yazdıran akıllı masaüstü sesli dikte uygulaması.",
+  "name": "sozyaz",
+  "productName": "Sözyaz",
+  "version": "0.3.0",
+  "description": "Türkçe konuşmayı çevrimdışı İngilizce istemlere dönüştüren masaüstü dikte uygulaması.",
   "main": "./out/main/index.js",
   "author": "Ege Berk <egebozudogru@outlook.com>",
   "license": "MIT",
@@ -13,7 +13,7 @@
     "preview": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "smoke-test": "node scripts/ensure-electron.mjs && xvfb-run -a npx electron ./out/main/index.js --no-sandbox --smoke-test",
+    "smoke-test": "node scripts/ensure-electron.mjs && electron ./out/main/index.js --ozone-platform=headless --disable-gpu --no-sandbox --smoke-test",
     "prepare-bundle": "node scripts/generate-icons.mjs && node scripts/fetch-bundled-model.mjs",
     "package:win": "npm run prepare-bundle && npm run build && electron-builder --win --x64 --publish never",
     "package:mac": "npm run prepare-bundle && npm run build && electron-builder --mac --publish never",
@@ -37,5 +37,9 @@
     "typescript": "^5.8.3",
     "vite": "^7.3.8",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "tar@7": "8.1.10",
+    "semver@7.7.4": "7.8.6"
   }
 }

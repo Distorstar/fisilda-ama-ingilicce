@@ -12,8 +12,7 @@ export type WhisperModelId =
   | 'onnx-community/whisper-medium-ONNX';
 
 export type CleanupLlmModelId =
-  | 'onnx-community/Qwen2.5-0.5B-Instruct'
-  | 'onnx-community/Qwen2.5-1.5B-Instruct';
+  'onnx-community/Qwen2.5-0.5B-Instruct' | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
 export type ModelId = WhisperModelId | CleanupLlmModelId;
 
@@ -21,7 +20,16 @@ export type ModelKind = 'whisper' | 'llm';
 
 export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
 
+export type UiLanguage = 'tr' | 'en';
+export interface Term {
+  heard: string;
+  written: string;
+}
+
 export interface AppSettings {
+  uiLanguage: UiLanguage;
+  terms: Term[];
+  paragraph: boolean;
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;
   cleanupTier: CleanupTier;
@@ -37,6 +45,9 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  uiLanguage: 'tr',
+  terms: [],
+  paragraph: false,
   mode: 'tr-to-en',
   sameLanguageSource: 'turkish',
   cleanupTier: 'rules-only',
@@ -56,6 +67,8 @@ export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 
 export type DictationSource = 'hotkey' | 'studio-test';
 
 export interface HudPayload {
+  startedAt?: number;
+  uiLanguage: UiLanguage;
   phase: HudPhase;
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;
@@ -78,6 +91,7 @@ export interface ModelSpec {
   recommended: boolean;
   dtype: DtypeConfig;
   description: string;
+  descriptionEn: string;
 }
 
 export interface ModelStatus extends ModelSpec {
@@ -132,9 +146,11 @@ export interface SystemCapabilities {
   bundledModelsDir: string;
 }
 
+export const MAX_SECONDS = 300;
+
 export interface AudioSubmitPayload {
+  id: string;
   samples: Float32Array;
-  audioDurationMs: number;
   source: DictationSource;
 }
 
@@ -159,7 +175,7 @@ export interface CleanupPreviewResult {
   durationMs: number;
 }
 
-export interface FisildaApi {
+export interface SozyazApi {
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   resetSettings: () => Promise<AppSettings>;
@@ -184,14 +200,19 @@ export interface FisildaApi {
     spokenLanguage?: SpokenLanguage,
   ) => Promise<CleanupPreviewResult>;
 
+  onLevels: (listener: (levels: number[]) => void) => () => void;
+  reportLevels: (id: string, levels: number[]) => Promise<void>;
+
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
-  reportHudError: (message: string, source: DictationSource) => Promise<void>;
+  reportHudError: (message: string, source: DictationSource, id: string) => Promise<void>;
   onHudState: (listener: (payload: HudPayload) => void) => () => void;
   onHudStartRecording: (
-    listener: (payload: { source: DictationSource; deviceId: string }) => void,
+    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
   ) => () => void;
-  onHudStopRecording: (listener: (payload: { source: DictationSource }) => void) => () => void;
+  onHudStopRecording: (
+    listener: (payload: { source: DictationSource; id: string }) => void,
+  ) => () => void;
   onHudCancelRecording: (listener: () => void) => () => void;
 
   // Studio live listeners

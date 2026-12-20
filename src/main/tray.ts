@@ -1,5 +1,12 @@
+import { textFor } from '../shared/text';
 import zlib from 'node:zlib';
-import { app, Menu, Tray, nativeImage, type MenuItemConstructorOptions, type NativeImage } from 'electron';
+import {
+  Menu,
+  Tray,
+  nativeImage,
+  type MenuItemConstructorOptions,
+  type NativeImage,
+} from 'electron';
 import { formatAcceleratorForDisplay } from '../shared/hotkeys';
 import type {
   AppSettings,
@@ -8,6 +15,7 @@ import type {
   DictationMode,
   SpokenLanguage,
   TriggerMode,
+  UiLanguage,
 } from '../shared/types';
 
 function crc32(buf: Buffer): number {
@@ -38,13 +46,13 @@ export function createAppIconImage(activeRecording = false): NativeImage {
   const size = 32;
   const raw = Buffer.alloc((size * 4 + 1) * size);
 
-  const bgR = activeRecording ? 224 : 28;
-  const bgG = activeRecording ? 90 : 28;
-  const bgB = activeRecording ? 58 : 26;
+  const bgR = activeRecording ? 200 : 22;
+  const bgG = activeRecording ? 65 : 26;
+  const bgB = activeRecording ? 82 : 32;
 
-  const fgR = activeRecording ? 255 : 224;
-  const fgG = activeRecording ? 255 : 90;
-  const fgB = activeRecording ? 255 : 58;
+  const fgR = activeRecording ? 255 : 130;
+  const fgG = activeRecording ? 255 : 234;
+  const fgB = activeRecording ? 255 : 208;
 
   const bars = [
     { x0: 7, x1: 9, y0: 13, y1: 19 },
@@ -122,20 +130,19 @@ export interface TrayStateSnapshot {
   lastDictationText?: string;
 }
 
-function truncatePreview(text: string, maxLen = 34): string {
-  const singleLine = text.replace(/\s+/g, ' ').trim();
-  if (singleLine.length <= maxLen) return singleLine;
-  return `${singleLine.slice(0, maxLen - 1)}…`;
-}
-
 function formatModeShort(settings: AppSettings): string {
+  const t = textFor(settings.uiLanguage);
   if (settings.mode === 'tr-to-en') return 'TR → EN';
-  if (settings.sameLanguageSource === 'turkish') return 'Türkçe';
-  if (settings.sameLanguageSource === 'english') return 'İngilizce';
-  return 'Otomatik';
+  if (settings.sameLanguageSource === 'turkish') return t('Türkçe', 'Turkish');
+  if (settings.sameLanguageSource === 'english') return t('İngilizce', 'English');
+  return t('Otomatik', 'Automatic');
 }
 
-export function configureNativeApplicationMenu(callbacks: TrayCallbacks): void {
+export function configureNativeApplicationMenu(
+  callbacks: TrayCallbacks,
+  language: UiLanguage,
+): void {
+  const t = textFor(language);
   if (process.platform !== 'darwin') {
     Menu.setApplicationMenu(null);
     return;
@@ -143,100 +150,103 @@ export function configureNativeApplicationMenu(callbacks: TrayCallbacks): void {
 
   const template: MenuItemConstructorOptions[] = [
     {
-      label: app.name,
+      label: 'Sözyaz',
       submenu: [
-        { role: 'about', label: 'Fısılda Hakkında' },
+        { role: 'about', label: t('Sözyaz Hakkında', 'About Sözyaz') },
         { type: 'separator' },
         {
-          label: 'Ayarlar…',
+          label: t('Ayarlar…', 'Settings…'),
           accelerator: 'CmdOrCtrl+,',
           click: () => callbacks.onShowStudio('settings'),
         },
         { type: 'separator' },
-        { role: 'hide', label: 'Fısılda’yı Gizle' },
-        { role: 'hideOthers', label: 'Diğerlerini Gizle' },
-        { role: 'unhide', label: 'Tümünü Göster' },
+        { role: 'hide', label: t('Sözyaz’ı Gizle', 'Hide Sözyaz') },
+        { role: 'hideOthers', label: t('Diğerlerini Gizle', 'Hide Others') },
+        { role: 'unhide', label: t('Tümünü Göster', 'Show All') },
         { type: 'separator' },
         {
-          label: 'Fısılda’dan Çık',
+          label: t('Sözyaz’dan Çık', 'Quit Sözyaz'),
           accelerator: 'CmdOrCtrl+Q',
           click: () => callbacks.onQuit(),
         },
       ],
     },
     {
-      label: 'Dikte',
+      label: t('Dikte', 'Dictation'),
       submenu: [
         {
-          label: 'Dikteyi Başlat / Bitir',
+          label: t('Dikteyi Başlat / Bitir', 'Start or Finish Dictation'),
           click: () => callbacks.onToggleDictation(),
         },
         {
-          label: 'Aktif Dikteyi İptal Et',
+          label: t('Aktif Dikteyi İptal Et', 'Cancel Dictation'),
           click: () => callbacks.onCancelDictation(),
         },
         {
-          label: 'Son Dikteyi Kopyala',
+          label: t('Son Dikteyi Kopyala', 'Copy Last Dictation'),
           click: () => callbacks.onCopyLastDictation(),
         },
         { type: 'separator' },
         {
-          label: 'Türkçe Konuş → İngilizce Yaz (TR → EN)',
+          label: t(
+            'Türkçe Konuş → İngilizce Yaz (TR → EN)',
+            'Speak Turkish → Write English (TR → EN)',
+          ),
           click: () => callbacks.onSelectModeAndLanguage('tr-to-en'),
         },
         {
-          label: 'Aynı Dil — Türkçe',
+          label: t('Aynı Dil — Türkçe', 'Same Language — Turkish'),
           click: () => callbacks.onSelectModeAndLanguage('same-language', 'turkish'),
         },
         {
-          label: 'Aynı Dil — İngilizce',
+          label: t('Aynı Dil — İngilizce', 'Same Language — English'),
           click: () => callbacks.onSelectModeAndLanguage('same-language', 'english'),
         },
       ],
     },
     {
-      label: 'Düzen',
+      label: t('Düzen', 'Edit'),
       submenu: [
-        { role: 'undo', label: 'Geri Al' },
-        { role: 'redo', label: 'Yinele' },
+        { role: 'undo', label: t('Geri Al', 'Undo') },
+        { role: 'redo', label: t('Yinele', 'Redo') },
         { type: 'separator' },
-        { role: 'cut', label: 'Kes' },
-        { role: 'copy', label: 'Kopyala' },
-        { role: 'paste', label: 'Yapıştır' },
-        { role: 'selectAll', label: 'Tümünü Seç' },
+        { role: 'cut', label: t('Kes', 'Cut') },
+        { role: 'copy', label: t('Kopyala', 'Copy') },
+        { role: 'paste', label: t('Yapıştır', 'Paste') },
+        { role: 'selectAll', label: t('Tümünü Seç', 'Select All') },
       ],
     },
     {
-      label: 'Görünüm',
+      label: t('Görünüm', 'View'),
       submenu: [
         {
-          label: 'Dikte Stüdyosu',
+          label: t('Dikte Stüdyosu', 'Dictation Studio'),
           accelerator: 'CmdOrCtrl+1',
           click: () => callbacks.onShowStudio('dictate'),
         },
         {
-          label: 'Geçmiş',
+          label: t('Geçmiş', 'History'),
           accelerator: 'CmdOrCtrl+2',
           click: () => callbacks.onShowStudio('history'),
         },
         {
-          label: 'Yerel Modeller',
+          label: t('Yerel Modeller', 'Local Models'),
           accelerator: 'CmdOrCtrl+3',
           click: () => callbacks.onShowStudio('models'),
         },
         {
-          label: 'Kısayollar ve Sistem',
+          label: t('Kısayollar ve Sistem', 'Shortcuts and System'),
           accelerator: 'CmdOrCtrl+4',
           click: () => callbacks.onShowStudio('settings'),
         },
       ],
     },
     {
-      label: 'Pencere',
+      label: t('Pencere', 'Window'),
       submenu: [
-        { role: 'minimize', label: 'Simge Durumuna Küçült' },
-        { role: 'zoom', label: 'Yakınlaştır' },
-        { role: 'close', label: 'Pencereyi Kapat' },
+        { role: 'minimize', label: t('Simge Durumuna Küçült', 'Minimize') },
+        { role: 'zoom', label: t('Yakınlaştır', 'Zoom') },
+        { role: 'close', label: t('Pencereyi Kapat', 'Close Window') },
       ],
     },
   ];
@@ -267,6 +277,7 @@ export class AppTray {
     if (!this.tray) return;
 
     const { settings, phase, lastDictationText } = snapshot;
+    const t = textFor(settings.uiLanguage);
     const isListening = phase === 'listening';
     const isProcessing = phase === 'processing';
     const hotkeyDisplay = formatAcceleratorForDisplay(settings.hotkey, process.platform);
@@ -280,31 +291,31 @@ export class AppTray {
       this.tray.setImage(icon);
       this.tray.setToolTip(
         isListening
-          ? `Fısılda · Dinleniyor (${formatModeShort(settings)})`
+          ? `Sözyaz · ${t('Dinleniyor', 'Listening')} (${formatModeShort(settings)})`
           : isProcessing
-            ? 'Fısılda · Çevrimdışı çözümleniyor…'
-            : `Fısılda · Hazır (${formatModeShort(settings)} · ${hotkeyDisplay})`,
+            ? t('Sözyaz · Çevrimdışı çözümleniyor…', 'Sözyaz · Processing offline…')
+            : `Sözyaz · ${t('Hazır', 'Ready')} (${formatModeShort(settings)} · ${hotkeyDisplay})`,
       );
     } catch {
       // ignore icon update error
     }
 
     const statusLabel = isListening
-      ? `● Dinleniyor (${formatModeShort(settings)})…`
+      ? `● ${t('Dinleniyor', 'Listening')} (${formatModeShort(settings)})…`
       : isProcessing
-        ? '● Çevrimdışı Çözümleniyor…'
-        : `● Hazır · ${formatModeShort(settings)} (${hotkeyDisplay})`;
+        ? t('● Çevrimdışı Çözümleniyor…', '● Processing offline…')
+        : `● ${t('Hazır', 'Ready')} · ${formatModeShort(settings)} (${hotkeyDisplay})`;
 
     const triggerItems: Array<[TriggerMode, string]> = [
-      ['hybrid', 'Hibrit (Basılı Tut veya Kısa Bas)'],
-      ['hold', 'Bas-Konuş (Basılı Tut)'],
-      ['toggle', 'Aç / Kapat (Tek Tuşla Başlat / Bitir)'],
+      ['hybrid', t('Hibrit (Basılı Tut veya Kısa Bas)', 'Hybrid (Hold or Tap)')],
+      ['hold', t('Bas-Konuş (Basılı Tut)', 'Push to Talk (Hold)')],
+      ['toggle', t('Aç / Kapat (Tek Tuşla Başlat / Bitir)', 'Toggle (Tap to Start or Finish)')],
     ];
 
     const cleanupItems: Array<[CleanupTier, string]> = [
-      ['rules-only', 'Anlık Akıllı Kurallar (<1 ms)'],
-      ['rules-and-llm', 'Akıllı Kurallar + Yerel Qwen LLM'],
-      ['off', 'Kapalı (Ham Whisper Çıktısı)'],
+      ['rules-only', t('Akıllı kurallar', 'Smart rules')],
+      ['rules-and-llm', t('Akıllı Kurallar + Yerel Qwen LLM', 'Smart Rules + Local Qwen')],
+      ['off', t('Kapalı (Ham Whisper Çıktısı)', 'Off (Raw Whisper Output)')],
     ];
 
     const template: MenuItemConstructorOptions[] = [
@@ -315,60 +326,68 @@ export class AppTray {
       { type: 'separator' },
       {
         label: isListening
-          ? `Bitir ve Yazdır (${hotkeyDisplay})`
+          ? `${t('Bitir ve Yazdır', 'Finish')} (${hotkeyDisplay})`
           : isProcessing
-            ? 'Çevrimdışı Çözümleniyor…'
-            : `Dikteyi Başlat (${hotkeyDisplay})`,
+            ? t('Çevrimdışı Çözümleniyor…', 'Processing offline…')
+            : `${t('Dikteyi Başlat', 'Start Dictation')} (${hotkeyDisplay})`,
         enabled: !isProcessing,
         click: () => this.callbacks.onToggleDictation(),
       },
-      ...(isListening
+      ...(isListening || isProcessing
         ? ([
             {
-              label: 'Dikteyi İptal Et (Esc)',
+              label: t('Dikteyi İptal Et (Esc)', 'Cancel Dictation (Esc)'),
               click: () => this.callbacks.onCancelDictation(),
             },
           ] satisfies MenuItemConstructorOptions[])
         : []),
       {
         label: lastDictationText
-          ? `Son Dikteyi Kopyala: "${truncatePreview(lastDictationText)}"`
-          : 'Son Dikteyi Kopyala (henüz kayıt yok)',
+          ? t('Son Dikteyi Kopyala', 'Copy Last Dictation')
+          : t('Son Dikteyi Kopyala (henüz kayıt yok)', 'Copy Last Dictation (no entries)'),
         enabled: Boolean(lastDictationText),
         click: () => this.callbacks.onCopyLastDictation(),
       },
       { type: 'separator' },
       {
-        label: `Mod ve Dil (${modeSwitchDisplay})`,
+        label: `${t('Mod ve Dil', 'Mode and Language')} (${modeSwitchDisplay})`,
         enabled: false,
       },
       {
-        label: 'Türkçe Konuş → İngilizce Yaz (TR → EN)',
+        label: t(
+          'Türkçe Konuş → İngilizce Yaz (TR → EN)',
+          'Speak Turkish → Write English (TR → EN)',
+        ),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'tr-to-en',
         click: () => this.callbacks.onSelectModeAndLanguage('tr-to-en'),
       },
       {
-        label: 'Aynı Dil — Türkçe (TR)',
+        label: t('Aynı Dil — Türkçe (TR)', 'Same Language — Turkish (TR)'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'turkish',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'turkish'),
       },
       {
-        label: 'Aynı Dil — İngilizce (EN)',
+        label: t('Aynı Dil — İngilizce (EN)', 'Same Language — English (EN)'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'english',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'english'),
       },
       {
-        label: 'Aynı Dil — Otomatik Algıla',
+        label: t('Aynı Dil — Otomatik Algıla', 'Same Language — Auto-detect'),
         type: 'radio',
+        enabled: !isListening && !isProcessing,
         checked: settings.mode === 'same-language' && settings.sameLanguageSource === 'auto',
         click: () => this.callbacks.onSelectModeAndLanguage('same-language', 'auto'),
       },
       { type: 'separator' },
       {
-        label: 'Tetikleme Modu',
+        label: t('Tetikleme Modu', 'Shortcut Behavior'),
+        enabled: !isListening && !isProcessing,
         submenu: triggerItems.map(([mode, label]) => ({
           label,
           type: 'radio' as const,
@@ -377,7 +396,8 @@ export class AppTray {
         })),
       },
       {
-        label: 'Akıllı Metin Temizleme',
+        label: t('Akıllı Metin Temizleme', 'Text Cleanup'),
+        enabled: !isListening && !isProcessing,
         submenu: cleanupItems.map(([tier, label]) => ({
           label,
           type: 'radio' as const,
@@ -386,31 +406,32 @@ export class AppTray {
         })),
       },
       {
-        label: 'Odaktaki Uygulamaya Otomatik Yapıştır',
+        label: t('Odaktaki Uygulamaya Otomatik Yapıştır', 'Auto-Paste Into Focused App'),
+        enabled: !isListening && !isProcessing,
         type: 'checkbox',
         checked: settings.autoPaste,
         click: () => this.callbacks.onUpdatePatch({ autoPaste: !settings.autoPaste }),
       },
       { type: 'separator' },
       {
-        label: 'Dikte Stüdyosunu Aç',
+        label: t('Dikte Stüdyosunu Aç', 'Open Dictation Studio'),
         click: () => this.callbacks.onShowStudio('dictate'),
       },
       {
-        label: 'Dikte Geçmişi',
+        label: t('Dikte Geçmişi', 'Dictation History'),
         click: () => this.callbacks.onShowStudio('history'),
       },
       {
-        label: 'Yerel Modeller',
+        label: t('Yerel Modeller', 'Local Models'),
         click: () => this.callbacks.onShowStudio('models'),
       },
       {
-        label: 'Kısayollar ve Ayarlar…',
+        label: t('Kısayollar ve Ayarlar…', 'Shortcuts and Settings…'),
         click: () => this.callbacks.onShowStudio('settings'),
       },
       { type: 'separator' },
       {
-        label: 'Fısılda’dan Çık',
+        label: t('Sözyaz’dan Çık', 'Quit Sözyaz'),
         click: () => this.callbacks.onQuit(),
       },
     ];

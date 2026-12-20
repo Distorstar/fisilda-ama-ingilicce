@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Worker } from 'node:worker_threads';
 import createMlWorker from './worker?nodeWorker';
-import { MODEL_SPECS } from '../../shared/models';
+import { getModelSpec, MODEL_SPECS } from '../../shared/models';
 import type {
   AppSettings,
   CleanupLlmModelId,
@@ -138,7 +138,7 @@ export class MlService extends EventEmitter {
   }
 
   private getModelDir(rootDir: string, modelId: ModelId): string {
-    return path.join(rootDir, ...modelId.split('/'));
+    return path.join(rootDir, ...getModelSpec(modelId).id.split('/'));
   }
 
   private async getDirectorySizeBytes(dirPath: string): Promise<number> {
@@ -222,7 +222,7 @@ export class MlService extends EventEmitter {
 
   public async downloadModel(modelId: ModelId): Promise<void> {
     const loc = await this.resolveModelLocation(modelId);
-    if (loc.bundled) {
+    if (loc.downloaded) {
       return;
     }
     await fs.mkdir(this.cacheDir, { recursive: true });
@@ -234,8 +234,23 @@ export class MlService extends EventEmitter {
     if (loc.bundled) {
       throw new Error('Gömülü modeller uygulama paketinin bir parçasıdır ve silinemez.');
     }
+    if (!loc.downloaded) return;
+    const target = this.getModelDir(this.cacheDir, modelId);
+    const root = await fs.realpath(this.cacheDir);
+    if (await fs.realpath(target) !== this.getModelDir(root, modelId)) {
+      throw new Error('Invalid model directory');
+    }
     await this.callWorker({ type: 'unload-model', modelId });
-    await fs.rm(this.getModelDir(this.cacheDir, modelId), { recursive: true, force: true });
+    await fs.rm(target, { recursive: true, force: true });
+  }
+
+  // Start loading local weights while the user speaks. The worker serializes
+  // requests and reuses the pipeline when it receives the recorded audio.
+  public async prepareWhisper(id: AppSettings['whisperModel']): Promise<void> {
+    const loc = await this.resolveModelLocation(id);
+    if (loc.downloaded && loc.cacheRootDir) {
+      await this.callWorker({ type: 'load-model', modelId: id, modelCacheDir: loc.cacheRootDir });
+    }
   }
 
   public async transcribeAndClean(

@@ -1,8 +1,8 @@
-import type { FisildaApi } from '../shared/types';
+import type { SozyazApi } from '../shared/types';
 
 declare global {
   interface Window {
-    fisilda: FisildaApi;
+    sozyaz: SozyazApi;
   }
 }
 

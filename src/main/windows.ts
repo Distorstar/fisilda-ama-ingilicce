@@ -1,5 +1,23 @@
+import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { BrowserWindow, screen, shell, type NativeImage } from 'electron';
+import { BrowserWindow, app, screen, type NativeImage } from 'electron';
+
+export function rendererUrl(hud: boolean): string {
+  const dev = !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
+  const file = hud ? 'hud.html' : 'index.html';
+  return dev
+    ? new URL(file, dev).href
+    : pathToFileURL(path.join(__dirname, '../renderer', file)).href;
+}
+
+function loadRenderer(win: BrowserWindow, hud: boolean) {
+  const contents = win.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('will-frame-navigate', (event) => event.preventDefault());
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  void win.loadURL(rendererUrl(hud));
+}
 
 const HUD_WIDTH = 420;
 const HUD_HEIGHT = 92;
@@ -11,13 +29,16 @@ export function createMainWindow(icon?: NativeImage): BrowserWindow {
     minWidth: 780,
     minHeight: 580,
     show: false,
-    backgroundColor: '#131312',
-    title: 'Fısılda — Çevrimdışı Türkçe → İngilizce Sesli Dikte',
+    backgroundColor: '#101317',
+    title: 'Sözyaz',
     icon,
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webviewTag: false,
+      spellcheck: false,
     },
   });
 
@@ -26,17 +47,7 @@ export function createMainWindow(icon?: NativeImage): BrowserWindow {
     win.removeMenu();
   }
 
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    void shell.openExternal(url);
-    return { action: 'deny' };
-  });
-
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void win.loadURL(process.env.ELECTRON_RENDERER_URL);
-  } else {
-    void win.loadFile(path.join(__dirname, '../renderer/index.html'));
-  }
-
+  loadRenderer(win, false);
   return win;
 }
 
@@ -57,6 +68,9 @@ export function createHudWindow(): BrowserWindow {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
+      webviewTag: false,
+      spellcheck: false,
       backgroundThrottling: false,
     },
   });
@@ -68,13 +82,7 @@ export function createHudWindow(): BrowserWindow {
     // ignore on platforms/WMs where unsupported
   }
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    const base = process.env.ELECTRON_RENDERER_URL.replace(/\/$/, '');
-    void hud.loadURL(`${base}/hud.html`);
-  } else {
-    void hud.loadFile(path.join(__dirname, '../renderer/hud.html'));
-  }
-
+  loadRenderer(hud, true);
   return hud;
 }
 

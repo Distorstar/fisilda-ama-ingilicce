@@ -173,3 +173,10 @@ describe('validateCleanedOutput', () => {
     );
   });
 });
+
+it('rejects edits that change a prompt’s numbers, code or URLs', () => {
+  const draft = 'Run `npm test` 12 times and visit https://example.org';
+  for (const altered of [draft.replace('12', '2'), draft.replace('npm', 'pnpm'), draft.replace('.org', '.net')]) {
+    expect(validateCleanedOutput(altered, draft)).toBe(draft);
+  }
+});

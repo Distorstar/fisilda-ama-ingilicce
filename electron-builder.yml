@@ -1,7 +1,7 @@
 appId: com.distorstar.fisilda
-productName: Fisilda
+productName: Sözyaz
 npmRebuild: false
-artifactName: "Fisilda-${version}-${os}-${arch}.${ext}"
+artifactName: "Sozyaz-${version}-${os}-${arch}.${ext}"
 directories:
   buildResources: build
   output: release
@@ -39,7 +39,7 @@ win:
     - "!**/@img/sharp-libvips-linux-*/**"
     - "!**/@img/sharp-darwin-*/**"
 nsis:
-  artifactName: "Fisilda-Setup-${version}-win-${arch}.${ext}"
+  artifactName: "Sozyaz-Setup-${version}-win-${arch}.${ext}"
   oneClick: false
   allowToChangeInstallationDirectory: true
 mac:
@@ -56,7 +56,7 @@ mac:
     - "!**/@img/sharp-libvips-linux-*/**"
     - "!**/@img/sharp-win32-*/**"
   extendInfo:
-    NSMicrophoneUsageDescription: "Fısılda, konuşmanızı %100 çevrimdışı olarak cihazınızda metne dönüştürmek ve İngilizceye çevirmek için mikrofonunuzu kullanır."
+    NSMicrophoneUsageDescription: "Sözyaz mikrofonu çevrimdışı dikte ve çeviri için kullanır. Sözyaz uses the microphone for offline dictation and translation."
 linux:
   category: Utility
   maintainer: "Ege Berk <egebozudogru@outlook.com>"
