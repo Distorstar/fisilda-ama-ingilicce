@@ -509,10 +509,14 @@ function registerIpcHandlers(): void {
         mode: DictationMode;
         useLlm: boolean;
         spokenLanguage?: SpokenLanguage;
+        translateSource?: boolean;
       },
     ) => {
       checkPreview(payload);
-      const settings = effectiveSettings(store.getSettings());
+      const current = effectiveSettings(store.getSettings());
+      const settings = payload.translateSource
+        ? { ...current, translation: 'source' as const }
+        : current;
       const preview = await mlService.testSmartCleanup(
         payload.text,
         payload.mode,
@@ -521,6 +525,7 @@ function registerIpcHandlers(): void {
         settings,
         payload.spokenLanguage ?? settings.sameLanguageSource,
       );
+      check(!payload.translateSource || !preview.directFallback);
       return { ...preview, finalText: applyTerms(preview.finalText, settings.terms) };
     },
   );

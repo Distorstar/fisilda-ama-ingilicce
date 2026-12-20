@@ -53,7 +53,8 @@ const api: SozyazApi = {
     mode: DictationMode,
     useLlm: boolean,
     spokenLanguage?: SpokenLanguage,
-  ) => ipcRenderer.invoke('cleanup:test', { text, mode, useLlm, spokenLanguage }),
+    translateSource?: boolean,
+  ) => ipcRenderer.invoke('cleanup:test', { text, mode, useLlm, spokenLanguage, translateSource }),
 
   submitAudio: (payload: AudioSubmitPayload) =>
     ipcRenderer.invoke('dictation:submit-audio', payload),

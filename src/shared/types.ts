@@ -240,6 +240,7 @@ export interface SozyazApi {
     mode: DictationMode,
     useLlm: boolean,
     spokenLanguage?: SpokenLanguage,
+    translateSource?: boolean,
   ) => Promise<CleanupPreviewResult>;
 
   onLevels: (listener: (levels: number[]) => void) => () => void;

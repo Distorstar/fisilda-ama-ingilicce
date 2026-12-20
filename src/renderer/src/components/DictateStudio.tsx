@@ -64,7 +64,11 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
   const [running, setRunning] = useState(false);
   return (
     <details className="preview">
-      <summary>{t('Metin temizlemeyi dene', 'Test text cleanup')}</summary>
+      <summary>
+        {source
+          ? t('Türkçe metni çevir', 'Translate typed Turkish')
+          : t('Metin temizlemeyi dene', 'Test text cleanup')}
+      </summary>
       <p>
         {source
           ? t(
@@ -89,6 +93,7 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
                 settings.mode,
                 settings.cleanupTier === 'rules-and-llm',
                 settings.sameLanguageSource,
+                source,
               ),
             );
           } finally {
@@ -127,6 +132,107 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
               : settings.cleanupTier === 'off'
                 ? t('Ham', 'Raw')
                 : t('Kurallar', 'Rules')}
+        </p>
+      )}
+      {preview && <Copy text={preview.finalText} />}
+    </details>
+  );
+}
+
+function RetryTranslation({
+  result,
+  settings,
+  draft,
+  setDraft,
+  busy,
+}: Pick<Props, 'settings' | 'draft' | 'setDraft'> & {
+  result: DictationCompletedEvent;
+  busy: boolean;
+}) {
+  const t = useText();
+  const [text, setText] = useState(result.correctedSource ?? '');
+  const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
+  const [running, setRunning] = useState(false);
+  const [applied, setApplied] = useState<{ previous: string; updated: string } | null>(null);
+  const inDraft = result.pasteMethod === 'studio-scratchpad' && draft.endsWith(result.finalText);
+  const next = preview?.finalText;
+  return (
+    <details className="retry">
+      <summary>
+        {t('Türkçeyi düzenle ve yeniden çevir', 'Edit Turkish and translate again')}
+      </summary>
+      <p>
+        {t(
+          'Stüdyodaki üslup ve temizleme ayarları kullanılır. Önceki yapıştırma ve geçmiş değişmez.',
+          'Uses the current Studio tone and cleanup. Earlier pastes and history stay unchanged.',
+        )}
+      </p>
+      <textarea
+        aria-label={t('Türkçe metin', 'Turkish transcript')}
+        value={text}
+        maxLength={4000}
+        disabled={running}
+        onChange={(e) => {
+          setText(e.target.value);
+          setPreview(null);
+        }}
+      />
+      <div className="row wrap">
+        <button
+          className="btn"
+          id="retry-translation"
+          disabled={!text.trim() || running || busy}
+          onClick={async () => {
+            setRunning(true);
+            try {
+              setPreview(
+                await window.sozyaz.testSmartCleanup(
+                  text,
+                  'tr-to-en',
+                  settings.cleanupTier === 'rules-and-llm',
+                  'turkish',
+                  true,
+                ),
+              );
+            } finally {
+              setRunning(false);
+            }
+          }}
+        >
+          {running ? t('Çevriliyor…', 'Translating…') : t('Yeniden çevir', 'Translate again')}
+        </button>
+        {next && <Copy text={next} />}
+        {next && next !== result.finalText && inDraft && !applied && (
+          <button
+            id="replace-take"
+            disabled={busy || running}
+            className="btn primary"
+            onClick={() => {
+              const updated = draft.slice(0, -result.finalText.length) + next;
+              setApplied({ previous: draft, updated });
+              setDraft(updated);
+            }}
+          >
+            {t('Son dikteyi değiştir', 'Replace last take')}
+          </button>
+        )}
+        {applied && applied.updated === draft && (
+          <button
+            className="flat"
+            disabled={busy}
+            onClick={() => {
+              setDraft(applied.previous);
+              setApplied(null);
+            }}
+          >
+            {t('Geri al', 'Undo')}
+          </button>
+        )}
+      </div>
+      {next && (
+        <p role="status">
+          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {next}
         </p>
       )}
     </details>
@@ -405,6 +511,19 @@ export function DictateStudio({
             <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
           </p>
           <Copy text={result.finalText} />
+          {translatorReady && result.correctedSource && result.correctedSource.length <= 4000 && (
+            <RetryTranslation
+              key={
+                result.durationMs +
+                result.finalText +
+                settings.tone +
+                settings.cleanupTier +
+                settings.selfCorrections +
+                JSON.stringify(settings.terms)
+              }
+              {...{ result, settings, draft, setDraft, busy }}
+            />
+          )}
         </details>
       )}
 

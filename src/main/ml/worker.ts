@@ -415,7 +415,10 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const fromAudio = msg.type === 'transcribe-and-clean';
       const useSource =
         msg.mode === 'tr-to-en' && msg.translation === 'source' && !!msg.translationCacheDir;
-      if (msg.translation === 'source' && !useSource) info.directFallback = true;
+      if (msg.translation === 'source' && !useSource) {
+        if (!fromAudio) throw new Error('Missing translation model');
+        info.directFallback = true;
+      }
       const spoken = fromAudio ? msg.sameLanguageSource : (msg.spokenLanguage ?? 'auto');
       const targetLanguage = msg.mode === 'tr-to-en' ? 'english' : spoken;
       const processText = msg.cleanupTier !== 'off';

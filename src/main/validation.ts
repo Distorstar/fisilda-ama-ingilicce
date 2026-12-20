@@ -139,6 +139,7 @@ export function checkPreview(payload: {
   mode: unknown;
   spokenLanguage?: unknown;
   useLlm: unknown;
+  translateSource?: unknown;
 }) {
   check(
     payload &&
@@ -146,6 +147,8 @@ export function checkPreview(payload: {
       validators.mode(payload.mode) &&
       (payload.spokenLanguage === undefined ||
         validators.sameLanguageSource(payload.spokenLanguage)) &&
+      (payload.translateSource === undefined || bool(payload.translateSource)) &&
+      (!payload.translateSource || payload.mode === 'tr-to-en') &&
       bool(payload.useLlm),
   );
 }

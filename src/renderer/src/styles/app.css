@@ -794,3 +794,13 @@ details form {
     gap: 10px;
   }
 }
+.retry textarea {
+  border: 1px solid var(--line);
+  background: var(--field);
+  padding: 10px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+.retry textarea:focus-visible {
+  outline: 2px solid var(--mint);
+}
