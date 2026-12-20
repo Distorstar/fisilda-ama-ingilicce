@@ -1,3 +1,5 @@
+import { editorNames } from './OutputOptions';
+import { ProfilePicker, TonePicker } from './Profiles';
 import { useEffect, useState } from 'react';
 import type {
   AppSettings,
@@ -15,6 +17,8 @@ interface Props {
   settings: AppSettings;
   startedAt: number;
   llmReady: boolean;
+  translatorReady: boolean;
+  installTranslator: () => Promise<void>;
   phase: HudPayload['phase'];
   caps: SystemCapabilities;
   draft: string;
@@ -48,23 +52,34 @@ function Wave({ levels }: { levels: number[] | null }) {
   );
 }
 
-function Preview({ settings }: { settings: AppSettings }) {
+function Preview({ settings, source }: { settings: AppSettings; source: boolean }) {
   const t = useText();
   const [input, setInput] = useState(
-    settings.mode === 'tr-to-en'
-      ? 'Uh, review the api, no sorry, the backend logs.'
-      : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
+    source
+      ? 'Bu raporu üç değil beş maddede özetle.'
+      : settings.mode === 'tr-to-en'
+        ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
+        : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
   );
   const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
   const [running, setRunning] = useState(false);
   return (
     <details className="preview">
-      <summary>{t('Metin temizlemeyi dene', 'Test text cleanup')}</summary>
+      <summary>
+        {source
+          ? t('Türkçe metni çevir', 'Translate typed Turkish')
+          : t('Metin temizlemeyi dene', 'Test text cleanup')}
+      </summary>
       <p>
-        {t(
-          'Örnek bir çıktıda kuralları ve sözlüğünüzü deneyin. Bu adım çeviri yapmaz.',
-          'Try the rules and your glossary on sample output. This step does not translate.',
-        )}
+        {source
+          ? t(
+              'Türkçe bir istem yazın ve İngilizce çevirisini deneyin.',
+              'Try a Turkish prompt and preview the English translation.',
+            )
+          : t(
+              'Örnek bir çıktıda kuralları ve sözlüğünüzü deneyin. Bu adım çeviri yapmaz.',
+              'Try the rules and your glossary on sample output. This step does not translate.',
+            )}
       </p>
       <form
         className="row"
@@ -79,6 +94,7 @@ function Preview({ settings }: { settings: AppSettings }) {
                 settings.mode,
                 settings.cleanupTier === 'rules-and-llm',
                 settings.sameLanguageSource,
+                source,
               ),
             );
           } finally {
@@ -102,7 +118,125 @@ function Preview({ settings }: { settings: AppSettings }) {
       </form>
       {preview && (
         <p role="status">
-          {preview.finalText} · {preview.usedLlm ? 'Qwen' : t('Kurallar', 'Rules')}
+          {preview.correctedSource && (
+            <>
+              {preview.correctedSource}
+              <br />
+            </>
+          )}
+          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.editorFallback && (
+            <b>{t('Düzenleyici kullanılamadı · ', 'Editor skipped · ')}</b>
+          )}
+          <span className="prompt-preview">{preview.finalText}</span> ·{' '}
+          {preview.usedLlm
+            ? editorNames[settings.editor]
+            : preview.correctedSource
+              ? 'OPUS-MT'
+              : settings.cleanupTier === 'off'
+                ? t('Ham', 'Raw')
+                : t('Kurallar', 'Rules')}
+        </p>
+      )}
+      {preview && <Copy text={preview.finalText} />}
+    </details>
+  );
+}
+
+function RetryTranslation({
+  result,
+  settings,
+  draft,
+  setDraft,
+  busy,
+}: Pick<Props, 'settings' | 'draft' | 'setDraft'> & {
+  result: DictationCompletedEvent;
+  busy: boolean;
+}) {
+  const t = useText();
+  const [text, setText] = useState(result.correctedSource ?? '');
+  const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
+  const [running, setRunning] = useState(false);
+  const [applied, setApplied] = useState<{ previous: string; updated: string } | null>(null);
+  const inDraft = result.pasteMethod === 'studio-scratchpad' && draft.endsWith(result.finalText);
+  const next = preview?.finalText;
+  return (
+    <details className="retry">
+      <summary>
+        {t('Türkçeyi düzenle ve yeniden çevir', 'Edit Turkish and translate again')}
+      </summary>
+      <p>
+        {t(
+          'Stüdyodaki üslup ve temizleme ayarları kullanılır. Önceki yapıştırma ve geçmiş değişmez.',
+          'Uses the current Studio tone and cleanup. Earlier pastes and history stay unchanged.',
+        )}
+      </p>
+      <textarea
+        aria-label={t('Türkçe metin', 'Turkish transcript')}
+        value={text}
+        maxLength={4000}
+        disabled={running}
+        onChange={(e) => {
+          setText(e.target.value);
+          setPreview(null);
+        }}
+      />
+      <div className="row wrap">
+        <button
+          className="btn"
+          id="retry-translation"
+          disabled={!text.trim() || running || busy}
+          onClick={async () => {
+            setRunning(true);
+            try {
+              setPreview(
+                await window.sozyaz.testSmartCleanup(
+                  text,
+                  'tr-to-en',
+                  settings.cleanupTier === 'rules-and-llm',
+                  'turkish',
+                  true,
+                ),
+              );
+            } finally {
+              setRunning(false);
+            }
+          }}
+        >
+          {running ? t('Çevriliyor…', 'Translating…') : t('Yeniden çevir', 'Translate again')}
+        </button>
+        {next && <Copy text={next} />}
+        {next && next !== result.finalText && inDraft && !applied && (
+          <button
+            id="replace-take"
+            disabled={busy || running}
+            className="btn primary"
+            onClick={() => {
+              const updated = draft.slice(0, -result.finalText.length) + next;
+              setApplied({ previous: draft, updated });
+              setDraft(updated);
+            }}
+          >
+            {t('Son dikteyi değiştir', 'Replace last take')}
+          </button>
+        )}
+        {applied && applied.updated === draft && (
+          <button
+            className="flat"
+            disabled={busy}
+            onClick={() => {
+              setDraft(applied.previous);
+              setApplied(null);
+            }}
+          >
+            {t('Geri al', 'Undo')}
+          </button>
+        )}
+      </div>
+      {next && (
+        <p role="status">
+          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {next}
         </p>
       )}
     </details>
@@ -114,6 +248,8 @@ export function DictateStudio({
   phase,
   startedAt,
   llmReady,
+  translatorReady,
+  installTranslator,
   caps,
   draft,
   setDraft,
@@ -194,6 +330,18 @@ export function DictateStudio({
           </button>
         </div>
       )}
+      <div className="tools profile-bar">
+        <ProfilePicker {...{ settings, update, busy }} />
+        <TonePicker
+          value={settings.tone}
+          disabled={busy || settings.cleanupTier === 'off'}
+          onChange={(tone) => void update({ tone })}
+        />
+        <button className="link" onClick={() => open('profiles')}>
+          <Icon name="profiles" />
+          {t('Profiller', 'Profiles')}
+        </button>
+      </div>
       <section className={'recorder ' + phase}>
         <div className="modes">
           <div className="segmented" role="group" aria-label={t('Dikte modu', 'Dictation mode')}>
@@ -250,7 +398,9 @@ export function DictateStudio({
             {!ready
               ? t('Bir konuşma modeli seçin', 'Select a speech model')
               : listening
-                ? t('Dinleniyor', 'Listening')
+                ? startedAt
+                  ? t('Dinleniyor', 'Listening')
+                  : t('Mikrofon açılıyor…', 'Opening microphone…')
                 : processing
                   ? translating
                     ? t('İngilizceye çevriliyor…', 'Translating to English…')
@@ -346,21 +496,40 @@ export function DictateStudio({
       </section>
 
       {result && (
-        <details className="diff">
+        <details className="diff" key={result.rawWhisperText} open={result.needsReview}>
           <summary>
-            {t('Son dikte', 'Last dictation')} ·{' '}
+            {t('Son dikte', 'Last dictation')} · {result.profileName && result.profileName + ' · '}{' '}
             {(result.durationMs / 1000).toLocaleString(settings.uiLanguage, {
               maximumFractionDigits: 1,
             })}{' '}
             {t('sn', 's')}
           </summary>
           <p>
-            <b>Whisper</b> · {result.rawWhisperText}
+            <b>{result.correctedSource ? t('Türkçe • Whisper', 'Turkish • Whisper') : 'Whisper'}</b>{' '}
+            · {result.rawWhisperText}
           </p>
+          {result.correctedSource && result.correctedSource !== result.rawWhisperText && (
+            <p>
+              <b>{t('Düzeltilen metin', 'Corrected transcript')}</b> · {result.correctedSource}
+            </p>
+          )}
           <p>
             <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
           </p>
           <Copy text={result.finalText} />
+          {translatorReady && result.correctedSource && result.correctedSource.length <= 4000 && (
+            <RetryTranslation
+              key={
+                result.durationMs +
+                result.finalText +
+                settings.tone +
+                settings.cleanupTier +
+                settings.selfCorrections +
+                JSON.stringify(settings.terms)
+              }
+              {...{ result, settings, draft, setDraft, busy }}
+            />
+          )}
         </details>
       )}
 
@@ -376,7 +545,9 @@ export function DictateStudio({
           >
             <option value="off">{t('Kapalı', 'Off')}</option>
             <option value="rules-only">{t('Akıllı kurallar', 'Smart rules')}</option>
-            <option value="rules-and-llm">{t('Kurallar + Qwen', 'Rules + Qwen')}</option>
+            <option value="rules-and-llm">
+              {t('Kurallar + ', 'Rules + ') + editorNames[settings.editor]}
+            </option>
           </select>
         </label>
         <button
@@ -390,6 +561,55 @@ export function DictateStudio({
           <span className="switch" />
         </button>
       </div>
+      <div className="tools">
+        <button
+          className="flat"
+          role="switch"
+          aria-checked={settings.selfCorrections}
+          disabled={busy || settings.cleanupTier === 'off'}
+          onClick={() => void update({ selfCorrections: !settings.selfCorrections })}
+        >
+          {t('Son söylediğimi kullan', 'Resolve spoken corrections')}
+          <span className="switch" />
+        </button>
+      </div>
+      {translating && (
+        <div className="tools">
+          <label>
+            {t('Çeviri', 'Translation')}
+            <select
+              id="translation"
+              disabled={busy}
+              value={translatorReady ? settings.translation : 'direct'}
+              onChange={(e) =>
+                void update({ translation: e.target.value as AppSettings['translation'] })
+              }
+            >
+              <option value="direct">{t('Doğrudan · Whisper', 'Direct · Whisper')}</option>
+              {translatorReady && (
+                <option value="source">
+                  {t('Önce Türkçe · OPUS-MT', 'Turkish first · OPUS-MT')}
+                </option>
+              )}
+            </select>
+          </label>
+          {!translatorReady && (
+            <button
+              className="link"
+              disabled={busy || downloading}
+              onClick={() => void installTranslator()}
+            >
+              <Icon name="download" />
+              {downloading
+                ? t('İndiriliyor…', 'Downloading…')
+                : t(
+                    'Önce Türkçe · OPUS-MT indir (112 MB)',
+                    'Turkish first · Download OPUS-MT (112 MB)',
+                  )}
+            </button>
+          )}
+        </div>
+      )}
       {settings.cleanupTier === 'rules-and-llm' && !llmReady && (
         <div className="banner">
           {t(
@@ -409,10 +629,15 @@ export function DictateStudio({
           : t('Metin geçmişi kapalı.', 'Text history is off.')}
       </p>
       <Preview
+        source={translating && translatorReady && settings.translation === 'source'}
         key={
+          settings.translation +
+          translatorReady +
           settings.mode +
           settings.sameLanguageSource +
           settings.cleanupTier +
+          settings.tone +
+          settings.selfCorrections +
           JSON.stringify(settings.terms)
         }
         settings={settings}

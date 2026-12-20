@@ -1,7 +1,10 @@
+import { validLocalModel } from './ml/localEditor';
+import { profileConflict, profileSettings, validProgram } from '../shared/profiles';
 import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
 import { MODEL_SPECS } from '../shared/models';
 import {
   DEFAULT_SETTINGS,
+  QUICK_KEYS,
   type AppSettings,
   type HistoryEntry,
   type ModelId,
@@ -31,8 +34,48 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
 }
 
 const bool = (v: unknown) => typeof v === 'boolean';
+const profileId = (id: unknown) =>
+  boundedText(id, 64) && /^[a-z0-9_-]+$/i.test(id) && id !== 'default' && id !== 'auto';
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  acceleration: (v) => v === 'auto' || v === 'cpu',
+  idleMinutes: (v) => typeof v === 'number' && [0, 1, 5, 15, 30].includes(v),
+  voiceDetection: bool,
+  incremental: bool,
+  warmMicrophone: bool,
+  sounds: bool,
+  editor: (v) => v === 'qwen' || v === 'ollama' || v === 'lmstudio',
+  editorModel: validLocalModel,
+  instructions: (v) => boundedText(v, 1000),
+  structure: bool,
+  technical: bool,
+  profileId: (v) => v === 'default' || v === 'auto' || profileId(v),
+  profiles: (v) => {
+    if (!Array.isArray(v) || v.length > 40 || new Set(v.map((p) => p?.id)).size !== v.length)
+      return false;
+    const keys = Object.keys(profileSettings(DEFAULT_SETTINGS)) as (keyof ReturnType<
+      typeof profileSettings
+    >)[];
+    return (
+      v.every(
+        (p) =>
+          p &&
+          profileId(p.id) &&
+          boundedText(p.name, 40) &&
+          p.name.trim() &&
+          p.name === p.name.trim() &&
+          !/[\p{Cc}\p{Cf}]/u.test(p.name) &&
+          boundedText(p.program, 128) &&
+          (!p.program || validProgram(p.program)) &&
+          bool(p.skipHistory) &&
+          Object.keys(p).length === keys.length + 4 &&
+          keys.every((key) => validators[key](p[key])),
+      ) && v.every((p) => !profileConflict(v, p))
+    );
+  },
   uiLanguage: (v) => v === 'tr' || v === 'en',
+  translation: (v) => v === 'direct' || v === 'source',
+  tone: (v) => v === 'natural' || v === 'prompt' || v === 'formal' || v === 'casual',
+  selfCorrections: bool,
   paragraph: bool,
   terms: (v) =>
     Array.isArray(v) &&
@@ -54,6 +97,14 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   cleanupLlmModel: (v) => knownModel(v, 'llm'),
   hotkey: (v) => shortcut(v, true),
   modeSwitchHotkey: (v) => shortcut(v, false),
+  rawHotkey: (v) => v === '' || shortcut(v, false),
+  translateHotkey: (v) => v === '' || shortcut(v, false),
+  promptHotkey: (v) => v === '' || shortcut(v, false),
+  recoverHotkey: (v) => v === '' || shortcut(v, false),
+  pasteMethod: (v) => v === 'default' || v === 'shift-v' || v === 'insert',
+  restoreDelay: (v) => typeof v === 'number' && [150, 350, 700, 1200, 2000].includes(v),
+  launchAtLogin: bool,
+  startHidden: bool,
   microphoneDeviceId: (v) => boundedText(v, 512) && v.length > 0,
   autoPaste: bool,
   restoreClipboard: bool,
@@ -67,15 +118,38 @@ export function readSettings(
 ): AppSettings {
   check(input && typeof input === 'object' && !Array.isArray(input));
   const result = { ...base };
-  for (const [key, value] of Object.entries(input)) {
+  for (const [key, raw] of Object.entries(input)) {
+    // Migrate stored profiles only. Live IPC must supply a complete, valid profile.
+    const value =
+      !strict && key === 'profiles' && Array.isArray(raw)
+        ? raw.map((p) => ({
+            instructions: '',
+            structure: false,
+            pasteMethod: 'default',
+            restoreDelay: 350,
+            ...p,
+          }))
+        : raw;
     const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
     if (strict) check(valid);
     if (valid) Object.assign(result, { [key]: value });
+  }
+  if (profileId(result.profileId) && !result.profiles.some((p) => p.id === result.profileId)) {
+    check(!strict);
+    result.profileId = 'auto';
   }
   if (acceleratorsConflict(result.hotkey, result.modeSwitchHotkey, process.platform)) {
     check(!strict);
     result.hotkey = DEFAULT_SETTINGS.hotkey;
     result.modeSwitchHotkey = DEFAULT_SETTINGS.modeSwitchHotkey;
+  }
+  const assigned = [result.hotkey, result.modeSwitchHotkey];
+  for (const key of QUICK_KEYS) {
+    if (!result[key]) continue;
+    if (assigned.some((a) => acceleratorsConflict(result[key], a, process.platform))) {
+      check(!strict);
+      result[key] = '';
+    } else assigned.push(result[key]);
   }
   return result;
 }
@@ -105,6 +179,7 @@ export function checkPreview(payload: {
   mode: unknown;
   spokenLanguage?: unknown;
   useLlm: unknown;
+  translateSource?: unknown;
 }) {
   check(
     payload &&
@@ -112,6 +187,8 @@ export function checkPreview(payload: {
       validators.mode(payload.mode) &&
       (payload.spokenLanguage === undefined ||
         validators.sameLanguageSource(payload.spokenLanguage)) &&
+      (payload.translateSource === undefined || bool(payload.translateSource)) &&
+      (!payload.translateSource || payload.mode === 'tr-to-en') &&
       bool(payload.useLlm),
   );
 }

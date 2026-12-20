@@ -17,6 +17,13 @@ describe('Girdi denetimi', () => {
     expect(() => readSettings(patch)).toThrow();
   });
 
+  it('yeniden çeviriyi yalnızca Türkçeden İngilizceye kabul eder', () => {
+    const preview = { mode: 'tr-to-en', text: 'test', useLlm: false, translateSource: true };
+    expect(() => checkPreview(preview)).not.toThrow();
+    expect(() => checkPreview({ ...preview, mode: 'same-language' })).toThrow();
+    expect(() => checkPreview({ ...preview, translateSource: 'yes' })).toThrow();
+  });
+
   it('bozuk kayıtlar geçerli tercihleri sıfırlamaz', () => {
     expect(
       readSettings({ saveHistory: false, whisperModel: 'unknown' }, DEFAULT_SETTINGS, false),

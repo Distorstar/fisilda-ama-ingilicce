@@ -39,17 +39,24 @@ export function ModelManager({
     const selected =
       m.kind === 'whisper'
         ? m.id === settings.whisperModel
-        : m.id === settings.cleanupLlmModel && settings.cleanupTier === 'rules-and-llm';
+        : m.kind === 'translation'
+          ? settings.translation === 'source'
+          : settings.editor === 'qwen' &&
+            m.id === settings.cleanupLlmModel &&
+            settings.cleanupTier === 'rules-and-llm';
     const active = selected && m.downloaded;
     const pct = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
     const activate = () =>
       update(
         m.kind === 'whisper'
           ? { whisperModel: m.id as AppSettings['whisperModel'] }
-          : {
-              cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
-              cleanupTier: 'rules-and-llm',
-            },
+          : m.kind === 'translation'
+            ? { translation: 'source' }
+            : {
+                editor: 'qwen',
+                cleanupLlmModel: m.id as AppSettings['cleanupLlmModel'],
+                cleanupTier: 'rules-and-llm',
+              },
       );
     return (
       <div key={m.id} className="model">
@@ -71,7 +78,11 @@ export function ModelManager({
           {!m.downloaded ? (
             <button className="btn" disabled={disabled} onClick={() => void download(m.id)}>
               <Icon name="download" />
-              {downloading === m.id ? t('İndiriliyor…', 'Downloading…') : t('İndir', 'Download')}
+              {downloading === m.id
+                ? t('İndiriliyor…', 'Downloading…')
+                : m.kind === 'translation'
+                  ? t('İndir ve kullan', 'Download and use')
+                  : t('İndir', 'Download')}
             </button>
           ) : (
             !active && (
@@ -79,6 +90,15 @@ export function ModelManager({
                 {t('Etkinleştir', 'Activate')}
               </button>
             )
+          )}
+          {active && m.kind === 'translation' && (
+            <button
+              className="btn"
+              disabled={disabled}
+              onClick={() => void update({ translation: 'direct' })}
+            >
+              {t('Doğrudan çeviriye dön', 'Use direct translation')}
+            </button>
           )}
           {m.downloaded &&
             !m.bundled &&
@@ -131,6 +151,12 @@ export function ModelManager({
           'Downloads need internet access. Dictation and editing run on your device.',
         )}
       </p>
+      {settings.profiles.some((p) => p.id === settings.profileId) && (
+        <p className="badge">
+          {t('Etkin profil', 'Active profile')} ·{' '}
+          {settings.profiles.find((p) => p.id === settings.profileId)?.name}
+        </p>
+      )}
       {busy && (
         <p role="status">
           {t(
@@ -142,6 +168,10 @@ export function ModelManager({
       <section className="card">
         <h2>{t('Konuşma tanıma ve çeviri', 'Speech recognition and translation')}</h2>
         {models.filter((m) => m.kind === 'whisper').map(row)}
+      </section>
+      <section className="card">
+        <h2>{t('Önce Türkçe metni düzelt', 'Edit Turkish before translating')}</h2>
+        {models.filter((m) => m.kind === 'translation').map(row)}
       </section>
       <section className="card">
         <h2>{t('İsteğe bağlı metin düzenleme', 'Optional text editing')}</h2>

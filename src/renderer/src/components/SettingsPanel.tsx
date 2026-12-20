@@ -1,8 +1,15 @@
+import { EditorOptions, OutputOptions } from './OutputOptions';
 import { Icon, useText } from './Ui';
 import React, { useEffect, useRef, useState } from 'react';
 import { acceleratorsConflict, formatAcceleratorForDisplay } from '../../../shared/hotkeys';
-import { type AppSettings, type SystemCapabilities } from '../../../shared/types';
+import {
+  QUICK_KEYS,
+  type QuickKey,
+  type AppSettings,
+  type SystemCapabilities,
+} from '../../../shared/types';
 
+type ShortcutKey = 'hotkey' | 'modeSwitchHotkey' | QuickKey;
 interface SettingsPanelProps {
   busy: boolean;
   settings: AppSettings;
@@ -107,14 +114,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRefreshCapabilities,
 }) => {
   const t = useText();
+  const [panel, setPanel] = useState<'audio' | 'shortcuts' | 'writing' | 'privacy'>('audio');
   const [heard, setHeard] = useState('');
   const [written, setWritten] = useState('');
   const [micError, setMicError] = useState(false);
   const micSession = useRef(0);
   const platform: NodeJS.Platform = capabilities?.platform ?? 'linux';
-  const [capturingTarget, setCapturingTarget] = useState<'hotkey' | 'modeSwitchHotkey' | null>(
-    null,
-  );
+  const [capturingTarget, setCapturingTarget] = useState<ShortcutKey | null>(null);
   const [livePreviewChord, setLivePreviewChord] = useState<string | null>(null);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -152,12 +158,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     };
   }, []);
 
-  const commitCapturedAccelerator = (
-    target: 'hotkey' | 'modeSwitchHotkey',
-    accelerator: string,
-  ) => {
-    const otherAcc = target === 'hotkey' ? settings.modeSwitchHotkey : settings.hotkey;
-    if (acceleratorsConflict(accelerator, otherAcc, platform)) {
+  const commitCapturedAccelerator = (target: ShortcutKey, accelerator: string) => {
+    const keys: ShortcutKey[] = ['hotkey', 'modeSwitchHotkey', ...QUICK_KEYS];
+    if (
+      keys.some(
+        (key) => key !== target && acceleratorsConflict(accelerator, settings[key], platform),
+      )
+    ) {
       setShortcutError(t('Bu kısayol zaten atanmış.', 'That shortcut is already in use.'));
       setCapturingTarget(null);
       setLivePreviewChord(null);
@@ -169,8 +176,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     setCapturingTarget(null);
     setLivePreviewChord(null);
     peakModifierChordRef.current = null;
-    const patch = target === 'hotkey' ? { hotkey: accelerator } : { modeSwitchHotkey: accelerator };
-    void onUpdateSettings(patch);
+    void onUpdateSettings({ [target]: accelerator });
   };
 
   useEffect(() => {
@@ -320,7 +326,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       setCapturingTarget(null);
     }
   }, [busy]);
-  const shortcut = (target: 'hotkey' | 'modeSwitchHotkey', label: string) => {
+  const shortcut = (target: ShortcutKey, label: string) => {
     const capturing = capturingTarget === target;
     return (
       <div className="setting">
@@ -329,8 +335,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <kbd>
             {capturing
               ? livePreviewChord || t('Tuşlara basın…', 'Press keys…')
-              : formatAcceleratorForDisplay(settings[target], platform)}
+              : settings[target]
+                ? formatAcceleratorForDisplay(settings[target], platform)
+                : t('Atanmadı', 'Unassigned')}
           </kbd>
+          {target !== 'hotkey' &&
+            target !== 'modeSwitchHotkey' &&
+            settings[target] &&
+            !capturing && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => void onUpdateSettings({ [target]: '' })}
+              >
+                {t('Kaldır', 'Clear')}
+              </button>
+            )}
           <button
             className="btn"
             disabled={busy}
@@ -343,7 +363,17 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     );
   };
   const toggle = (
-    key: 'autoPaste' | 'restoreClipboard' | 'saveHistory',
+    key:
+      | 'autoPaste'
+      | 'restoreClipboard'
+      | 'saveHistory'
+      | 'incremental'
+      | 'sounds'
+      | 'warmMicrophone'
+      | 'technical'
+      | 'startHidden'
+      | 'launchAtLogin'
+      | 'voiceDetection',
     label: string,
     hint: string,
   ) => (
@@ -358,7 +388,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         aria-checked={settings[key]}
         aria-label={label}
         disabled={
-          (key !== 'saveHistory' && busy) || (key === 'restoreClipboard' && !settings.autoPaste)
+          (key !== 'saveHistory' && busy) || (key === 'launchAtLogin' && !capabilities?.packaged)
         }
         onClick={() => void onUpdateSettings({ [key]: !settings[key] })}
       >
@@ -401,224 +431,423 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </button>
         )}
       </header>
-      <section className="card">
-        <h2>{t('Genel kısayollar', 'Global shortcuts')}</h2>
-        {capabilities?.hotkeyWarning && (
-          <p className="banner">
-            {t(
-              'Kısayol kullanılamıyor. Ctrl + Alt + Space gibi farklı bir birleşim deneyin.',
-              'Shortcut unavailable. Try another combination such as Ctrl + Alt + Space.',
-            )}
-          </p>
-        )}
-        {shortcutError && (
-          <p role="alert" className="red">
-            {shortcutError}
-          </p>
-        )}
-        {shortcut('hotkey', t('Dikteyi başlat veya bitir', 'Start or finish dictation'))}
-        <div className="row wrap">
-          {presets.map((acc) => (
-            <button
-              key={acc}
-              disabled={busy}
-              className="btn"
-              aria-pressed={acceleratorsConflict(settings.hotkey, acc, platform)}
-              onClick={() => commitCapturedAccelerator('hotkey', acc)}
-            >
-              {formatAcceleratorForDisplay(acc, platform)}
-            </button>
-          ))}
-        </div>
-        {shortcut(
-          'modeSwitchHotkey',
-          t('Çeviri ve aynı dil arasında geçiş', 'Switch between translation and same language'),
-        )}
-        <div className="setting">
-          <span>{t('Tuş davranışı', 'Shortcut behavior')}</span>
-          <div
-            className="segmented"
-            role="group"
-            aria-label={t('Tuş davranışı', 'Shortcut behavior')}
+      <div className="settings-nav">
+        {(
+          [
+            ['audio', t('Ses ve hız', 'Audio & speed')],
+            ['shortcuts', t('Kısayollar', 'Shortcuts')],
+            ['writing', t('Yazım ve pano', 'Writing & paste')],
+            ['privacy', t('Gizlilik ve sistem', 'Privacy & system')],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            id={'settings-' + id}
+            aria-pressed={panel === id}
+            onClick={() => {
+              stopMicTest();
+              setCapturingTarget(null);
+              setPanel(id);
+            }}
           >
-            {(
-              [
-                ['hybrid', t('Karma', 'Hybrid')],
-                ['hold', t('Basılı tut', 'Hold')],
-                ['toggle', t('Aç / kapat', 'Toggle')],
-              ] as const
-            ).map(([v, label]) => (
+            {label}
+          </button>
+        ))}
+      </div>
+      {panel === 'shortcuts' && (
+        <section className="card">
+          <h2>{t('Genel kısayollar', 'Global shortcuts')}</h2>
+          {capabilities?.hotkeyWarning && (
+            <p className="banner">
+              {t(
+                'Kısayol kullanılamıyor. Ctrl + Alt + Space gibi farklı bir birleşim deneyin.',
+                'Shortcut unavailable. Try another combination such as Ctrl + Alt + Space.',
+              )}
+            </p>
+          )}
+          {shortcutError && (
+            <p role="alert" className="red">
+              {shortcutError}
+            </p>
+          )}
+          {shortcut('hotkey', t('Dikteyi başlat veya bitir', 'Start or finish dictation'))}
+          <div className="row wrap">
+            {presets.map((acc) => (
               <button
-                key={v}
+                key={acc}
                 disabled={busy}
-                aria-pressed={settings.triggerMode === v}
-                onClick={() => void onUpdateSettings({ triggerMode: v })}
+                className="btn"
+                aria-pressed={acceleratorsConflict(settings.hotkey, acc, platform)}
+                onClick={() => commitCapturedAccelerator('hotkey', acc)}
               >
-                {label}
+                {formatAcceleratorForDisplay(acc, platform)}
               </button>
             ))}
           </div>
-        </div>
-      </section>
-      <section className="card">
-        <h2>
-          {t('Kişisel sözlük', 'Personal glossary')} <small>{settings.terms.length}/100</small>
-        </h2>
-        <p>
-          {t(
-            'Çeviri veya dikte sonucunda sıkça yanlış yazılan ifadeleri otomatik düzeltin.',
-            'Automatically correct words that often come out wrong after translation or dictation.',
+          {shortcut(
+            'modeSwitchHotkey',
+            t('Çeviri ve aynı dil arasında geçiş', 'Switch between translation and same language'),
           )}
-        </p>
-        <form
-          className="row"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (!canAdd) return;
-            await onUpdateSettings({
-              terms: [...settings.terms, { heard: heard.trim(), written: written.trim() }],
-            });
-            setHeard('');
-            setWritten('');
-          }}
-        >
-          <input
-            maxLength={80}
-            aria-label={t('Algılanan ifade', 'Recognized phrase')}
-            value={heard}
-            placeholder="super base"
-            onChange={(e) => setHeard(e.target.value)}
-          />
-          <Icon name="arrow" />
-          <input
-            maxLength={160}
-            aria-label={t('Doğru yazım', 'Correct spelling')}
-            value={written}
-            placeholder="Supabase"
-            onChange={(e) => setWritten(e.target.value)}
-          />
-          <button className="btn primary" disabled={!canAdd}>
-            {t('Ekle', 'Add')}
-          </button>
-        </form>
-        {settings.terms.map((term) => (
-          <div className="row term" key={term.heard}>
-            <span>{term.heard}</span>
-            <Icon name="arrow" />
-            <span>{term.written}</span>
-            <button
-              className="flat red"
-              aria-label={t('Sil', 'Delete') + ' ' + term.heard}
-              onClick={() =>
-                void onUpdateSettings({ terms: settings.terms.filter((other) => other !== term) })
-              }
+          <div className="setting">
+            <span>{t('Tuş davranışı', 'Shortcut behavior')}</span>
+            <div
+              className="segmented"
+              role="group"
+              aria-label={t('Tuş davranışı', 'Shortcut behavior')}
             >
-              <Icon name="trash" />
-            </button>
-          </div>
-        ))}
-      </section>
-      <section className="card">
-        <h2>{t('Mikrofon ve gizlilik', 'Microphone and privacy')}</h2>
-        <div className="row wrap">
-          <select
-            disabled={testingMic}
-            value={settings.microphoneDeviceId}
-            onChange={(e) => void onUpdateSettings({ microphoneDeviceId: e.target.value })}
-            aria-label={t('Mikrofon', 'Microphone')}
-          >
-            <option value="default">{t('Sistem mikrofonu', 'System microphone')}</option>
-            {settings.microphoneDeviceId !== 'default' &&
-              !devices.some((d) => d.deviceId === settings.microphoneDeviceId) && (
-                <option value={settings.microphoneDeviceId}>
-                  {t('Seçili mikrofon', 'Selected microphone')}
-                </option>
-              )}
-            {devices
-              .filter((d) => d.deviceId !== 'default')
-              .map((d, i) => (
-                <option key={d.deviceId} value={d.deviceId}>
-                  {d.label || t('Mikrofon ', 'Microphone ') + (i + 1)}
-                </option>
+              {(
+                [
+                  ['hybrid', t('Karma', 'Hybrid')],
+                  ['hold', t('Basılı tut', 'Hold')],
+                  ['toggle', t('Aç / kapat', 'Toggle')],
+                ] as const
+              ).map(([v, label]) => (
+                <button
+                  key={v}
+                  disabled={busy}
+                  aria-pressed={settings.triggerMode === v}
+                  onClick={() => void onUpdateSettings({ triggerMode: v })}
+                >
+                  {label}
+                </button>
               ))}
-          </select>
-          <button className="btn" disabled={busy} onClick={() => void toggleMicTest()}>
-            {testingMic ? t('Testi durdur', 'Stop test') : t('Mikrofonu dene', 'Test microphone')}
-          </button>
-        </div>
-        {testingMic && (
-          <progress aria-label={t('Ses düzeyi', 'Volume')} max={100} value={micLevel} />
-        )}
-        {micError && (
-          <p role="alert">
+            </div>
+          </div>
+          <h2>{t('Tek seferlik kısayollar', 'One-time shortcuts')}</h2>
+          <p>
             {t(
-              'Mikrofon iznini ve seçili cihazı kontrol edin.',
-              'Check microphone permissions and the selected device.',
+              'Başlatmak için bir kez, bitirmek için tekrar basın. Profil ayarları korunur.',
+              'Press once to start and again to finish. Your profile stays unchanged.',
             )}
           </p>
-        )}
-        {toggle(
-          'autoPaste',
-          t('Otomatik yapıştır', 'Auto-paste'),
-          t(
-            'Kısayolla başlatılan dikteyi odaktaki uygulamaya yapıştırır. Kapalıysa yalnızca panoya kopyalar.',
-            'Paste shortcut dictations into the focused app. When off, only copy them to the clipboard.',
-          ),
-        )}
-        {toggle(
-          'restoreClipboard',
-          t('Önceki pano metnini geri yükle', 'Restore previous clipboard text'),
-          t(
-            'Yalnızca düz metni geri yükler. Görsel ve biçimlendirme kaybolabilir.',
-            'Restores plain text only. Images and formatting may be lost.',
-          ),
-        )}
-        {toggle(
-          'saveHistory',
-          t('Dikte geçmişi', 'Dictation history'),
-          t(
-            'Son 200 metin cihazda şifrelenmeden saklanır. Kapatmak önceki kayıtları silmez.',
-            'The last 200 transcripts are stored locally without encryption. Turning this off keeps existing entries.',
-          ),
-        )}
-      </section>
-      {capabilities && (
-        <section className="card">
-          <div className="row between">
-            <h2>{t('Sistem ve izinler', 'System and permissions')}</h2>
-            <button className="btn" onClick={() => void onRefreshCapabilities()}>
-              {t('Yenile', 'Refresh')}
-            </button>
-          </div>
-          <p>
-            {platform} · {capabilities.displayServer} ·{' '}
-            {capabilities.hotkeyBackend === 'unavailable'
-              ? t('Kısayol devre dışı', 'Shortcut inactive')
-              : capabilities.hotkeyBackend}{' '}
-            ·{' '}
-            {capabilities.pasteToolAvailable
-              ? capabilities.pasteToolName
-              : t('Yapıştırma aracı bulunamadı', 'Paste tool unavailable')}
-          </p>
-          {platform === 'darwin' && (
-            <div className="row wrap">
-              <button
-                className="btn"
-                disabled={capabilities.micAccessStatus === 'granted'}
-                onClick={() => void request('microphone')}
-              >
-                {t('Mikrofon', 'Microphone')} {capabilities.micAccessStatus === 'granted' && '✓'}
-              </button>
-              <button
-                className="btn"
-                disabled={capabilities.accessibilityTrusted}
-                onClick={() => void request('accessibility')}
-              >
-                {t('Erişilebilirlik', 'Accessibility')} {capabilities.accessibilityTrusted && '✓'}
-              </button>
-            </div>
+          {shortcut('rawHotkey', t('Ham dikte · aynı dil', 'Raw dictation · same language'))}
+          {shortcut(
+            'translateHotkey',
+            t('Türkçeden İngilizceye çevir', 'Translate Turkish to English'),
+          )}
+          {shortcut('promptHotkey', t('İngilizce yapay zekâ istemi', 'Structured English prompt'))}
+          {shortcut(
+            'recoverHotkey',
+            t('Son dikteyi tekrar yapıştır', 'Paste last dictation again'),
+          )}
+          {!!capabilities?.unavailableShortcuts?.length && (
+            <p role="alert" className="red">
+              {t('Kullanılamayan kısayollar', 'Unavailable shortcuts')} ·{' '}
+              {capabilities.unavailableShortcuts.map((k) => settings[k]).join(', ')}
+            </p>
           )}
         </section>
+      )}
+      {panel === 'writing' && (
+        <>
+          <EditorOptions
+            key={settings.editorModel}
+            settings={settings}
+            busy={busy}
+            update={onUpdateSettings}
+          />
+          <section className="card">
+            <h2>{t('Genel yazım ve yapıştırma', 'Global writing and paste settings')}</h2>
+            <p>
+              {t(
+                'Uygulamaya özel değişiklikler için Profiller bölümünü kullanın.',
+                'Use Profiles to override these settings for individual apps.',
+              )}
+            </p>
+            <OutputOptions
+              value={settings}
+              disabled={busy}
+              mac={platform === 'darwin'}
+              change={(p) => void onUpdateSettings(p)}
+              restore={settings.restoreClipboard}
+            />
+          </section>
+          <section className="card">
+            <h2>
+              {t('Kişisel sözlük', 'Personal glossary')} <small>{settings.terms.length}/100</small>
+            </h2>
+            <p>
+              {t(
+                'Çeviri veya dikte sonucunda sıkça yanlış yazılan ifadeleri otomatik düzeltin.',
+                'Automatically correct words that often come out wrong after translation or dictation.',
+              )}
+            </p>
+            {toggle(
+              'technical',
+              t('Teknik terimleri tanı', 'Recognize technical terms'),
+              t(
+                'Supabase, PostgreSQL, Next.js ve benzer adları düzeltir. Önce Türkçe modunda çeviriden önce uygulanır.',
+                'Correct names like Supabase, PostgreSQL and Next.js before translation in Turkish-first mode.',
+              ),
+            )}
+            <form
+              className="row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!canAdd) return;
+                await onUpdateSettings({
+                  terms: [...settings.terms, { heard: heard.trim(), written: written.trim() }],
+                });
+                setHeard('');
+                setWritten('');
+              }}
+            >
+              <input
+                maxLength={80}
+                aria-label={t('Algılanan ifade', 'Recognized phrase')}
+                value={heard}
+                placeholder="super base"
+                onChange={(e) => setHeard(e.target.value)}
+              />
+              <Icon name="arrow" />
+              <input
+                maxLength={160}
+                aria-label={t('Doğru yazım', 'Correct spelling')}
+                value={written}
+                placeholder="Supabase"
+                onChange={(e) => setWritten(e.target.value)}
+              />
+              <button className="btn primary" disabled={!canAdd}>
+                {t('Ekle', 'Add')}
+              </button>
+            </form>
+            {settings.terms.map((term) => (
+              <div className="row term" key={term.heard}>
+                <span>{term.heard}</span>
+                <Icon name="arrow" />
+                <span>{term.written}</span>
+                <button
+                  className="flat red"
+                  aria-label={t('Sil', 'Delete') + ' ' + term.heard}
+                  onClick={() =>
+                    void onUpdateSettings({
+                      terms: settings.terms.filter((other) => other !== term),
+                    })
+                  }
+                >
+                  <Icon name="trash" />
+                </button>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+      {panel === 'audio' && (
+        <>
+          <section className="card">
+            <h2>{t('Ses girişi', 'Audio input')}</h2>
+            <div className="row wrap">
+              <select
+                disabled={testingMic}
+                value={settings.microphoneDeviceId}
+                onChange={(e) => void onUpdateSettings({ microphoneDeviceId: e.target.value })}
+                aria-label={t('Mikrofon', 'Microphone')}
+              >
+                <option value="default">{t('Sistem mikrofonu', 'System microphone')}</option>
+                {settings.microphoneDeviceId !== 'default' &&
+                  !devices.some((d) => d.deviceId === settings.microphoneDeviceId) && (
+                    <option value={settings.microphoneDeviceId}>
+                      {t('Seçili mikrofon', 'Selected microphone')}
+                    </option>
+                  )}
+                {devices
+                  .filter((d) => d.deviceId !== 'default')
+                  .map((d, i) => (
+                    <option key={d.deviceId} value={d.deviceId}>
+                      {d.label || t('Mikrofon ', 'Microphone ') + (i + 1)}
+                    </option>
+                  ))}
+              </select>
+              <button className="btn" disabled={busy} onClick={() => void toggleMicTest()}>
+                {testingMic
+                  ? t('Testi durdur', 'Stop test')
+                  : t('Mikrofonu dene', 'Test microphone')}
+              </button>
+            </div>
+            {testingMic && (
+              <progress aria-label={t('Ses düzeyi', 'Volume')} max={100} value={micLevel} />
+            )}
+            {micError && (
+              <p role="alert">
+                {t(
+                  'Mikrofon iznini ve seçili cihazı kontrol edin.',
+                  'Check microphone permissions and the selected device.',
+                )}
+              </p>
+            )}
+            {toggle(
+              'warmMicrophone',
+              t('Mikrofonu hazır tut', 'Keep microphone warm'),
+              t(
+                'Dikte dışında da mikrofon açık kalır. Boştayken ses kaydedilmez.',
+                'Keeps the microphone open between recordings. No idle audio is stored.',
+              ),
+            )}
+            {toggle(
+              'sounds',
+              t('Dikte sesleri', 'Recording sounds'),
+              t(
+                'Mikrofon hazır olduğunda ve kayıt bittiğinde kısa bir ses çalar.',
+                'Play a short cue when the microphone is ready and recording ends.',
+              ),
+            )}
+            {toggle(
+              'voiceDetection',
+              t('Konuşmayı algıla', 'Detect speech'),
+              t(
+                'Silero ile sessiz ve yalnızca gürültü içeren kısımları atlar.',
+                'Use Silero to skip silence and background noise.',
+              ),
+            )}
+          </section>
+          <section className="card">
+            <div className="row between">
+              <h2>{t('Konuşma motoru', 'Speech engine')}</h2>
+              <button className="link" onClick={() => void onRefreshCapabilities()}>
+                {capabilities?.speechBackend && capabilities.speechBackend !== 'idle'
+                  ? capabilities.speechBackend.toUpperCase()
+                  : t('Beklemede', 'Idle')}{' '}
+                · {t('Yenile', 'Refresh')}
+              </button>
+            </div>
+            <div className="fields">
+              <label>
+                {t('Donanım hızlandırması', 'Acceleration')}
+                <select
+                  disabled={busy}
+                  value={settings.acceleration}
+                  onChange={(e) =>
+                    void onUpdateSettings({
+                      acceleration: e.target.value as AppSettings['acceleration'],
+                    })
+                  }
+                >
+                  <option value="auto">
+                    {t('Otomatik', 'Automatic')} ·{' '}
+                    {platform === 'darwin' ? 'Core ML' : platform === 'win32' ? 'DirectML' : 'CUDA'}{' '}
+                    / CPU
+                  </option>
+                  <option value="cpu">{t('Yalnızca CPU', 'CPU only')}</option>
+                </select>
+              </label>
+              <label>
+                {t('Boştayken belleği boşalt', 'Unload idle models')}
+                <select
+                  disabled={busy}
+                  value={settings.idleMinutes}
+                  onChange={(e) => void onUpdateSettings({ idleMinutes: Number(e.target.value) })}
+                >
+                  {[1, 5, 15, 30].map((n) => (
+                    <option key={n} value={n}>
+                      {n} {t('dk', 'min')}
+                    </option>
+                  ))}
+                  <option value={0}>{t('Bellekte tut', 'Keep loaded')}</option>
+                </select>
+              </label>
+            </div>
+            {toggle(
+              'incremental',
+              t('Konuşurken yazıya çevir', 'Transcribe while speaking'),
+              t(
+                'Duraklamalarda tamamlanan bölümleri işler. Yalnızca son metin yapıştırılır.',
+                'Process complete phrases at pauses. Only the finished text is pasted.',
+              ),
+            )}
+          </section>
+        </>
+      )}
+      {panel === 'privacy' && (
+        <>
+          <section className="card">
+            <h2>{t('Başlangıç', 'Startup')}</h2>
+            {toggle(
+              'launchAtLogin',
+              t('Oturum açıldığında başlat', 'Launch at login'),
+              capabilities?.packaged
+                ? t(
+                    'Bilgisayarınızda oturum açtığınızda Sözyaz başlar.',
+                    'Start Sözyaz when you sign in.',
+                  )
+                : t('Kurulu uygulamada kullanılabilir.', 'Available in the packaged app.'),
+            )}
+            {toggle(
+              'startHidden',
+              t('Arka planda başlat', 'Start in the background'),
+              t(
+                'Stüdyoyu açmak için tepsi simgesine tıklayın.',
+                'Click the tray icon to open Studio.',
+              ),
+            )}
+          </section>
+          <section className="card">
+            <h2>{t('Pano ve gizlilik', 'Clipboard and privacy')}</h2>
+            {toggle(
+              'autoPaste',
+              t('Otomatik yapıştır', 'Auto-paste'),
+              t(
+                'Kısayolla başlatılan dikteyi odaktaki uygulamaya yapıştırır. Kapalıysa yalnızca panoya kopyalar.',
+                'Paste shortcut dictations into the focused app. When off, only copy them to the clipboard.',
+              ),
+            )}
+            {toggle(
+              'restoreClipboard',
+              t('Önceki pano metnini geri yükle', 'Restore previous clipboard text'),
+              t(
+                'Yalnızca düz metni geri yükler. Görsel ve biçimlendirme kaybolabilir.',
+                'Restores plain text only. Images and formatting may be lost.',
+              ),
+            )}
+            {toggle(
+              'saveHistory',
+              t('Dikte geçmişi', 'Dictation history'),
+              t(
+                'Son 200 metin cihazda şifrelenmeden saklanır. Kapatmak önceki kayıtları silmez.',
+                'The last 200 transcripts are stored locally without encryption. Turning this off keeps existing entries.',
+              ),
+            )}
+          </section>
+          {capabilities && (
+            <section className="card">
+              <div className="row between">
+                <h2>{t('Sistem ve izinler', 'System and permissions')}</h2>
+                <button className="btn" onClick={() => void onRefreshCapabilities()}>
+                  {t('Yenile', 'Refresh')}
+                </button>
+              </div>
+              <p>
+                {platform} · {capabilities.displayServer} ·{' '}
+                {capabilities.hotkeyBackend === 'unavailable'
+                  ? t('Kısayol devre dışı', 'Shortcut inactive')
+                  : capabilities.hotkeyBackend}{' '}
+                ·{' '}
+                {capabilities.pasteToolAvailable
+                  ? capabilities.pasteToolName
+                  : t('Yapıştırma aracı bulunamadı', 'Paste tool unavailable')}
+              </p>
+              {platform === 'darwin' && (
+                <div className="row wrap">
+                  <button
+                    className="btn"
+                    disabled={capabilities.micAccessStatus === 'granted'}
+                    onClick={() => void request('microphone')}
+                  >
+                    {t('Mikrofon', 'Microphone')}{' '}
+                    {capabilities.micAccessStatus === 'granted' && '✓'}
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={capabilities.accessibilityTrusted}
+                    onClick={() => void request('accessibility')}
+                  >
+                    {t('Erişilebilirlik', 'Accessibility')}{' '}
+                    {capabilities.accessibilityTrusted && '✓'}
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+        </>
       )}
     </>
   );

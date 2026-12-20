@@ -6,6 +6,7 @@ export const Language = createContext<UiLanguage>('tr');
 export const useText = () => textFor(useContext(Language));
 
 const paths = {
+  profiles: 'M3 4h18v16H3zM3 9h18M9 9v11',
   dictate: 'M9 5a3 3 0 016 0v7a3 3 0 01-6 0z M5 10v2a7 7 0 0014 0v-2M12 19v3m-3 0h6',
   stop: 'M6 6h12v12H6z',
   history: 'M3 5v5h5M3 10a9 9 0 119 11 9 9 0 01-8-5M12 7v6l3 2',

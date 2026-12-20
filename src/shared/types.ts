@@ -14,11 +14,12 @@ export type WhisperModelId =
 export type CleanupLlmModelId =
   'onnx-community/Qwen2.5-0.5B-Instruct' | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
-export type ModelId = WhisperModelId | CleanupLlmModelId;
+export const TRANSLATOR = 'Xenova/opus-mt-tr-en';
+export type ModelId = WhisperModelId | CleanupLlmModelId | typeof TRANSLATOR;
 
-export type ModelKind = 'whisper' | 'llm';
+export type ModelKind = 'whisper' | 'llm' | 'translation';
 
-export type AppTabId = 'dictate' | 'history' | 'models' | 'settings';
+export type AppTabId = 'dictate' | 'history' | 'models' | 'settings' | 'profiles';
 
 export type UiLanguage = 'tr' | 'en';
 export interface Term {
@@ -26,8 +27,60 @@ export interface Term {
   written: string;
 }
 
-export interface AppSettings {
+export type Tone = 'natural' | 'prompt' | 'formal' | 'casual';
+
+export interface WritingStyle {
+  tone: Tone;
+  selfCorrections: boolean;
+}
+
+export type ProfileSettings = Pick<
+  AppSettings,
+  | 'tone'
+  | 'selfCorrections'
+  | 'translation'
+  | 'mode'
+  | 'sameLanguageSource'
+  | 'cleanupTier'
+  | 'autoPaste'
+  | 'instructions'
+  | 'structure'
+  | 'pasteMethod'
+  | 'restoreDelay'
+>;
+export interface AppProfile extends ProfileSettings {
+  id: string;
+  name: string;
+  program: string;
+  skipHistory: boolean;
+}
+export const QUICK_KEYS = [
+  'rawHotkey',
+  'translateHotkey',
+  'promptHotkey',
+  'recoverHotkey',
+] as const;
+export type QuickKey = (typeof QUICK_KEYS)[number];
+export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
+  pasteMethod: 'default' | 'shift-v' | 'insert';
+  restoreDelay: number;
+  launchAtLogin: boolean;
+  startHidden: boolean;
+  acceleration: 'auto' | 'cpu';
+  idleMinutes: number;
+  voiceDetection: boolean;
+  incremental: boolean;
+  warmMicrophone: boolean;
+  sounds: boolean;
+  editor: 'qwen' | 'ollama' | 'lmstudio';
+  editorModel: string;
+  structure: boolean;
+  instructions: string;
+  technical: boolean;
+  profiles: AppProfile[];
+  profileId: string;
   uiLanguage: UiLanguage;
+  translation: 'direct' | 'source';
   terms: Term[];
   paragraph: boolean;
   mode: DictationMode;
@@ -46,7 +99,31 @@ export interface AppSettings {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uiLanguage: 'tr',
+  acceleration: 'auto',
+  idleMinutes: 5,
+  voiceDetection: true,
+  incremental: true,
+  warmMicrophone: false,
+  sounds: false,
+  editor: 'qwen',
+  editorModel: 'qwen3:8b',
+  structure: false,
+  instructions: '',
+  technical: true,
+  pasteMethod: 'default',
+  restoreDelay: 350,
+  launchAtLogin: false,
+  startHidden: false,
+  rawHotkey: '',
+  translateHotkey: '',
+  promptHotkey: '',
+  recoverHotkey: '',
+  profiles: [],
+  profileId: 'auto',
+  tone: 'natural',
+  selfCorrections: true,
   terms: [],
+  translation: 'direct',
   paragraph: false,
   mode: 'tr-to-en',
   sameLanguageSource: 'turkish',
@@ -67,7 +144,9 @@ export type HudPhase = 'idle' | 'listening' | 'processing' | 'done' | 'empty' | 
 export type DictationSource = 'hotkey' | 'studio-test';
 
 export interface HudPayload {
+  profileName?: string;
   startedAt?: number;
+  partial?: string;
   uiLanguage: UiLanguage;
   phase: HudPhase;
   mode: DictationMode;
@@ -113,6 +192,7 @@ export interface DownloadProgressEvent {
 }
 
 export interface HistoryEntry {
+  needsReview?: boolean;
   id: string;
   createdAt: string;
   mode: DictationMode;
@@ -131,6 +211,9 @@ export interface HistoryEntry {
 }
 
 export interface SystemCapabilities {
+  speechBackend?: string;
+  unavailableShortcuts?: QuickKey[];
+  packaged?: boolean;
   platform: NodeJS.Platform;
   displayServer: 'x11' | 'wayland' | 'native';
   uiohookActive: boolean;
@@ -154,7 +237,16 @@ export interface AudioSubmitPayload {
   source: DictationSource;
 }
 
-export interface DictationCompletedEvent {
+export interface TranslationInfo {
+  correctedSource?: string;
+  needsReview?: boolean;
+  directFallback?: boolean;
+  editorFallback?: boolean;
+}
+
+export interface DictationCompletedEvent extends TranslationInfo {
+  profileName?: string;
+  focusLost?: boolean;
   entry?: HistoryEntry;
   finalText: string;
   rawWhisperText: string;
@@ -167,7 +259,7 @@ export interface DictationCompletedEvent {
   emptyReason?: string;
 }
 
-export interface CleanupPreviewResult {
+export interface CleanupPreviewResult extends TranslationInfo {
   rawInput: string;
   stage1Text: string;
   finalText: string;
@@ -176,6 +268,7 @@ export interface CleanupPreviewResult {
 }
 
 export interface SozyazApi {
+  detectProgram: () => Promise<string | null>;
   getSettings: () => Promise<AppSettings>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   resetSettings: () => Promise<AppSettings>;
@@ -198,17 +291,27 @@ export interface SozyazApi {
     mode: DictationMode,
     useLlm: boolean,
     spokenLanguage?: SpokenLanguage,
+    translateSource?: boolean,
   ) => Promise<CleanupPreviewResult>;
 
   onLevels: (listener: (levels: number[]) => void) => () => void;
   reportLevels: (id: string, levels: number[]) => Promise<void>;
 
+  onMicrophone: (listener: (device?: string) => void) => () => void;
+  reportReady: (id: string) => Promise<void>;
+  reportChunk: (id: string, samples: Float32Array) => Promise<void>;
   // HUD IPC endpoints
   submitAudio: (payload: AudioSubmitPayload) => Promise<void>;
   reportHudError: (message: string, source: DictationSource, id: string) => Promise<void>;
   onHudState: (listener: (payload: HudPayload) => void) => () => void;
   onHudStartRecording: (
-    listener: (payload: { source: DictationSource; deviceId: string; id: string }) => void,
+    listener: (payload: {
+      source: DictationSource;
+      deviceId: string;
+      id: string;
+      incremental: boolean;
+      sounds: boolean;
+    }) => void,
   ) => () => void;
   onHudStopRecording: (
     listener: (payload: { source: DictationSource; id: string }) => void,

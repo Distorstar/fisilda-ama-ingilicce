@@ -1,3 +1,6 @@
+import { TRANSLATOR } from '../../../shared/types';
+import { Profiles } from './Profiles';
+import { effectiveSettings, writingPatch } from '../../../shared/profiles';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import { appendTake, textFor } from '../../../shared/text';
@@ -20,7 +23,7 @@ import { SettingsPanel } from './SettingsPanel';
 import { Icon, Language } from './Ui';
 
 const api = window.sozyaz;
-const tabs: AppTabId[] = ['dictate', 'history', 'models', 'settings'];
+const tabs: AppTabId[] = ['dictate', 'history', 'models', 'settings', 'profiles'];
 
 export function App() {
   const [active, setActive] = useState<AppTabId>('dictate');
@@ -43,6 +46,7 @@ export function App() {
     history: t('Geçmiş', 'History'),
     models: t('Modeller', 'Models'),
     settings: t('Ayarlar', 'Settings'),
+    profiles: t('Profiller', 'Profiles'),
   };
   const hotkey = (key: string) => formatAcceleratorForDisplay(key, caps?.platform ?? 'linux');
   const whisper = models.find((m) => m.id === settings.whisperModel);
@@ -109,15 +113,41 @@ export function App() {
       api.onHudState((h) => {
         setPhase(h.phase);
         setStartedAt(h.startedAt ?? 0);
-        if (h.phase === 'listening') setNotice('');
+        if (h.phase === 'listening') setNotice(h.partial ? '… ' + h.partial.slice(-120) : '');
+        if (h.phase === 'idle' || h.phase === 'processing')
+          setNotice((old) => (old.startsWith('… ') ? '' : old));
         if (h.phase === 'error' && h.message) setNotice(h.message);
       }),
       api.onDictationResult((r) => {
+        void refresh();
         if (!r.finalText) {
           setNotice(r.emptyReason ?? '');
           return;
         }
-        setNotice('');
+        const translate = textFor(current.current.uiLanguage);
+        setNotice(
+          r.focusLost
+            ? translate(
+                'Hedef uygulama değişti veya algılanamadı. Metin stüdyoda.',
+                'The target changed or could not be detected. Your text is in Studio.',
+              )
+            : r.needsReview
+              ? translate(
+                  'Çeviride bir ayrıntı değişmiş olabilir. Yapıştırmadan önce son dikteyi kontrol edin.',
+                  'A detail may have changed in translation. Review the last dictation before pasting.',
+                )
+              : r.directFallback
+                ? translate(
+                    'OPUS-MT kullanılamadı. Whisper doğrudan çevirdi.',
+                    'OPUS-MT was unavailable. Whisper translated directly.',
+                  )
+                : r.editorFallback
+                  ? translate(
+                      'Düzenleyici kullanılamadı veya metnin anlamı değişti. Kurallar uygulandı.',
+                      'The editor was unavailable or changed a protected detail. Kept rule-based cleanup.',
+                    )
+                  : '',
+        );
         setResult(r);
         if (r.source === 'studio-test' || r.pasteMethod === 'studio-scratchpad') {
           setDraft((prev) => appendTake(prev, r.finalText, current.current.paragraph));
@@ -153,6 +183,11 @@ export function App() {
     setDownloading(id);
     try {
       setModels(await api.downloadModel(id));
+      if (id === TRANSLATOR) {
+        const latest = await api.getSettings();
+        if (latest.profileId === settings.profileId)
+          await update(writingPatch(latest, { translation: 'source' }));
+      }
     } catch {
       setNotice(
         t(
@@ -165,6 +200,12 @@ export function App() {
     }
   }
 
+  const llmReady =
+    settings.editor !== 'qwen' ||
+    models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel);
+  const translatorReady = models.some((m) => m.kind === 'translation' && m.downloaded);
+  const visible = effectiveSettings(settings);
+  const editWriting = (patch: Partial<AppSettings>) => update(writingPatch(settings, patch));
   if (!caps)
     return (
       <div className="loading" role="status">
@@ -270,13 +311,28 @@ export function App() {
             )}
             {active === 'dictate' && (
               <DictateStudio
-                {...{ settings, draft, setDraft, result, phase, startedAt, update, caps, ready }}
-                llmReady={models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel)}
+                {...{
+                  draft,
+                  setDraft,
+                  result,
+                  phase,
+                  startedAt,
+                  caps,
+                  ready,
+                  llmReady,
+                  translatorReady,
+                }}
+                installTranslator={() => download(TRANSLATOR)}
+                settings={visible}
+                update={editWriting}
                 model={whisper?.name ?? 'Whisper'}
                 downloading={!!downloading}
                 open={setActive}
                 forget={() => setResult(null)}
               />
+            )}
+            {active === 'profiles' && (
+              <Profiles {...{ settings, update, busy, caps, llmReady, translatorReady }} />
             )}
             {active === 'history' && (
               <HistoryList
@@ -298,7 +354,9 @@ export function App() {
             )}
             {active === 'models' && (
               <ModelManager
-                {...{ models, downloading, progress, download, caps, settings, update, busy }}
+                {...{ models, downloading, progress, download, caps, busy }}
+                settings={visible}
+                update={editWriting}
                 remove={async (id) => setModels(await api.deleteModel(id))}
               />
             )}

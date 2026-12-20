@@ -1,3 +1,4 @@
+import { KEY_CODES } from '../src/shared/hotkeys';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import { deliverText } from '../src/main/pasteInjector';
@@ -25,6 +26,19 @@ describe('Pano güvenliği', () => {
     vi.useRealTimers();
   });
 
+  it('uses the configured terminal binding and restore delay', async () => {
+    const pending = deliverText(
+      'draft',
+      { ...restore, pasteMethod: 'insert', restoreDelay: 1200 },
+      adapter,
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(adapter.keyTap).toHaveBeenCalledWith(KEY_CODES.Insert, [KEY_CODES.Shift]);
+    expect(board.text).toBe('draft');
+    await vi.runAllTimersAsync();
+    expect((await pending).pasted).toBe(true);
+    expect(board.text).toBe('before');
+  });
   it('iptal edilen işlem panoya dokunmaz', async () => {
     await deliverText('draft', restore, adapter, () => false);
     expect(board.text).toBe('before');
@@ -73,5 +87,38 @@ describe('Pano güvenliği', () => {
     await vi.runAllTimersAsync();
     expect((await task).pasted).toBe(false);
     expect(adapter.keyTap).not.toHaveBeenCalled();
+  });
+  it('rechecks the target after waiting for modifiers', async () => {
+    const focused = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+    const task = deliverText('draft', restore, adapter, () => true, focused);
+    await vi.runAllTimersAsync();
+    expect((await task).method).toBe('studio-scratchpad');
+    expect(adapter.keyTap).not.toHaveBeenCalled();
+    expect(focused).toHaveBeenCalledTimes(2);
+  });
+  it('keeps the clipboard untouched if the user changes apps during transcription', async () => {
+    await deliverText(
+      'draft',
+      restore,
+      adapter,
+      () => true,
+      async () => false,
+    );
+    expect(board.text).toBe('before');
+    expect(adapter.keyTap).not.toHaveBeenCalled();
+  });
+  it('checks cancellation again after waiting for the OS', async () => {
+    let active = true;
+    await deliverText(
+      'draft',
+      restore,
+      adapter,
+      () => active,
+      async () => {
+        active = false;
+        return true;
+      },
+    );
+    expect(board.text).toBe('before');
   });
 });
