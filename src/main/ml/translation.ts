@@ -113,7 +113,7 @@ export async function translateSource(
   for (const part of translationChunks(source)) {
     // Common format requests are easily mistranslated as physical printouts.
     const format =
-      /^(?:çıktıyı|yanıtı|cevabı) (?:(sadece|yalnızca) )?(json|csv|yaml|xml|markdown) (?:olarak|formatında|biçiminde) (?:ver|döndür|yaz)\.?$/iu.exec(
+      /^(?:(?:çıktıyı|yanıtı|cevabı) )?(?:(sadece|yalnızca) )?(json|csv|yaml|xml|markdown) (?:(?:olarak|formatında|biçiminde) )?(?:ver|döndür|yaz)\.?$/iu.exec(
         part,
       );
     const name = format?.[2].toLowerCase() === 'markdown' ? 'Markdown' : format?.[2].toUpperCase();

@@ -1,3 +1,4 @@
+import { protectTranslation } from '../src/main/cleanup/prompt';
 import { expect, it, describe } from 'vitest';
 import { vocabulary, spokenEdits, lostNames, structurePrompt } from '../src/main/cleanup/prompt';
 import {
@@ -83,4 +84,19 @@ describe('Dictated editing', () => {
       })[0].content,
     ).toContain('Use concise wording.');
   });
+});
+
+it('only restores a protected term if the model retained every slot and quantity', async () => {
+  const source = 'Next.js ile 3 uygulama yaz.';
+  const first = 'Write 3 apps with something new.';
+  const retry = (output: string) =>
+    protectTranslation(source, async (part) => (part === source ? first : output));
+  expect(await retry('Use 785421 to write 3 apps.')).toBe('Use Next.js to write 3 apps.');
+  expect(await retry('Use 785421 to write 6 apps.')).toBe(first);
+  expect(await retry('Use 785421 and 785421 to write 3 apps.')).toBe(first);
+  expect(await retry('Write 3 apps.')).toBe(first);
+  expect(lostNames('Review the API.', 'Review the APOI.')).toBe(true);
+  expect(await translateSource('Sadece JSON döndür.', async () => 'wrong')).toBe(
+    'Return only JSON.',
+  );
 });

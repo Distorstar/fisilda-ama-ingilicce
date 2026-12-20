@@ -1,5 +1,5 @@
 import { editLocally } from './localEditor';
-import { vocabulary, structurePrompt, lostNames } from '../cleanup/prompt';
+import { vocabulary, structurePrompt, lostNames, protectTranslation } from '../cleanup/prompt';
 import type { AppSettings } from '../../shared/types';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
@@ -516,11 +516,16 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           const model = await loadTranslator(msg.translationCacheDir);
           draft = await translateSource(
             source,
-            async (part) => {
-              const result = await model(part, { max_new_tokens: 300, do_sample: false });
-              const output = (result[0] as { translation_text: string }).translation_text;
-              return processText ? vocabulary(output, [], msg.technical) : output;
-            },
+            (part) =>
+              protectTranslation(
+                part,
+                async (input) => {
+                  const result = await model(input, { max_new_tokens: 300, do_sample: false });
+                  const output = (result[0] as { translation_text: string }).translation_text;
+                  return processText ? vocabulary(output, [], msg.technical) : output;
+                },
+                msg.terms,
+              ),
             () => {
               info.needsReview = true;
             },

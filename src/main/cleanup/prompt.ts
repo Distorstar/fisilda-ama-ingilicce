@@ -62,10 +62,54 @@ export function vocabulary(text: string, terms: Term[] = [], technical = true) {
   return normalized.replace(/\uE002(\d+)\uE003/gu, (_, i) => literals[Number(i)]);
 }
 
+function protectedNames(source: string, terms: Term[]) {
+  const namesInSource = [
+    ...Object.keys(names),
+    ...terms.map((t) => t.written),
+    ...(source.match(literalPattern) ?? []),
+    ...(source.match(/\b[A-Z]{2,12}\b/g) ?? []),
+  ];
+  return [...new Set(namesInSource)].filter((name) => name && source.includes(name));
+}
 export function lostNames(source: string, output: string, terms: Term[] = []) {
-  return [...Object.keys(names), ...terms.map((t) => t.written)].some(
-    (name) => source.includes(name) && !output.includes(name),
+  return protectedNames(source, terms).some(
+    (name) => output.split(name).length !== source.split(name).length,
   );
+}
+
+// OPUS sometimes turns a product name into ordinary prose. Retry just the
+// affected sentence using unique numbers that are absent from the input.
+// Never commit a retry if a slot was duplicated, altered or dropped.
+export async function protectTranslation(
+  part: string,
+  translate: (s: string) => Promise<string>,
+  terms: Term[] = [],
+) {
+  const first = await translate(part);
+  if (!lostNames(part, first, terms)) return first;
+  const protectedParts = protectedNames(part, terms).sort((a, b) => b.length - a.length);
+  if (!protectedParts.length || protectedParts.length > 24) return first;
+  const pattern = new RegExp(
+    protectedParts.map((p) => p.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&')).join('|'),
+    'gu',
+  );
+  let index = 785421;
+  const slots = new Map<string, string>();
+  const masked = part.replace(pattern, (name) => {
+    while (part.includes(String(index))) index++;
+    const key = String(index++);
+    slots.set(key, name);
+    return key;
+  });
+  try {
+    const retry = await translate(masked);
+    const numbers = retry.match(/\d+/g) ?? [];
+    if (numbers.join('|') !== (masked.match(/\d+/g) ?? []).join('|')) return first;
+    const restored = retry.replace(/\d+/g, (n) => slots.get(n) ?? n);
+    return lostNames(part, restored, terms) ? first : restored;
+  } catch {
+    return first;
+  }
 }
 
 const sentences = new Intl.Segmenter('tr', { granularity: 'sentence' });
