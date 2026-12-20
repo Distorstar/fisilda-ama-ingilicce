@@ -11,7 +11,7 @@ import {
   parseAccelerator,
   type HotkeyAction,
 } from '../shared/hotkeys';
-import type { AppSettings } from '../shared/types';
+import { QUICK_KEYS, type QuickKey, type AppSettings } from '../shared/types';
 import type { UiohookAdapter } from './pasteInjector';
 
 const require = createRequire(import.meta.url);
@@ -52,6 +52,7 @@ export class HotkeyManager extends EventEmitter {
   private currentSettings: AppSettings;
 
   private hotkeyBackend: 'uiohook' | 'globalShortcut' | 'unavailable' = 'unavailable';
+  unavailableShortcuts: QuickKey[] = [];
   private hotkeyWarning: string | undefined;
   private modeSwitchHotkeyRegistered = false;
   private useGlobalDictationShortcut = false;
@@ -243,6 +244,27 @@ export class HotkeyManager extends EventEmitter {
       }
     }
 
+    this.unavailableShortcuts = [];
+    for (const action of QUICK_KEYS) {
+      const accelerator = this.currentSettings[action];
+      if (!accelerator) continue;
+      let pressedAt = 0;
+      try {
+        if (
+          globalShortcut.register(accelerator, () => {
+            const previous = pressedAt;
+            pressedAt = Date.now();
+            if (this.capturing || this.busy || pressedAt - previous < 500) return;
+            this.clearPendingModifierStart();
+            this.emit('quick', action);
+          })
+        )
+          continue;
+      } catch {
+        /* report unavailable combinations to the user */
+      }
+      this.unavailableShortcuts.push(action);
+    }
     // 2. Determine Dictation Hotkey backend
     const hotkey = this.currentSettings.hotkey;
     const parsed = parseAccelerator(hotkey, process.platform);

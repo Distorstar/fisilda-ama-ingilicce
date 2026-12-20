@@ -267,6 +267,10 @@ export class AppTray {
     this.callbacks = callbacks;
   }
 
+  get available() {
+    return Boolean(this.tray);
+  }
+
   public init(snapshot: TrayStateSnapshot): void {
     try {
       const icon = createAppIconImage(false).resize({ width: 18, height: 18 });

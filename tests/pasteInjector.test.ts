@@ -1,3 +1,4 @@
+import { KEY_CODES } from '../src/shared/hotkeys';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import { deliverText } from '../src/main/pasteInjector';
@@ -25,6 +26,19 @@ describe('Pano güvenliği', () => {
     vi.useRealTimers();
   });
 
+  it('uses the configured terminal binding and restore delay', async () => {
+    const pending = deliverText(
+      'draft',
+      { ...restore, pasteMethod: 'insert', restoreDelay: 1200 },
+      adapter,
+    );
+    await vi.advanceTimersByTimeAsync(500);
+    expect(adapter.keyTap).toHaveBeenCalledWith(KEY_CODES.Insert, [KEY_CODES.Shift]);
+    expect(board.text).toBe('draft');
+    await vi.runAllTimersAsync();
+    expect((await pending).pasted).toBe(true);
+    expect(board.text).toBe('before');
+  });
   it('iptal edilen işlem panoya dokunmaz', async () => {
     await deliverText('draft', restore, adapter, () => false);
     expect(board.text).toBe('before');

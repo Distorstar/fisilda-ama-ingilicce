@@ -1,7 +1,12 @@
 import { Incremental } from './ml/incremental';
 import { effectiveSettings, selectProfile } from '../shared/profiles';
 import { sameTarget, type Foreground } from './foreground';
-import { MAX_SECONDS, type AppSettings, type DictationSource } from '../shared/types';
+import {
+  MAX_SECONDS,
+  type QuickKey,
+  type AppSettings,
+  type DictationSource,
+} from '../shared/types';
 import { check } from './validation';
 
 export class Dictation {
@@ -18,10 +23,11 @@ export class Dictation {
     base: AppSettings,
     readonly studio: boolean,
     detect?: () => Promise<Foreground | null>,
+    quick?: QuickKey,
   ) {
     this.settings = effectiveSettings(base);
     this.profileName = selectProfile(base)?.name;
-    this.ready =
+    this.ready = (
       studio || !detect
         ? Promise.resolve()
         : detect()
@@ -37,7 +43,29 @@ export class Dictation {
               const profile = selectProfile(base, target?.program);
               this.settings = effectiveSettings(base, profile);
               this.profileName = profile?.name;
-            });
+            })
+    ).then(() => {
+      // These overrides are scoped to one recording, after program detection.
+      if (quick === 'rawHotkey')
+        this.settings = { ...this.settings, mode: 'same-language', cleanupTier: 'off', terms: [] };
+      else if (quick === 'translateHotkey')
+        this.settings = {
+          ...this.settings,
+          mode: 'tr-to-en',
+          tone: 'natural',
+          cleanupTier: 'rules-only',
+        };
+      else if (quick === 'promptHotkey')
+        this.settings = {
+          ...this.settings,
+          mode: 'tr-to-en',
+          tone: 'prompt',
+          selfCorrections: true,
+          structure: true,
+          cleanupTier:
+            this.settings.cleanupTier === 'off' ? 'rules-only' : this.settings.cleanupTier,
+        };
+    });
   }
 
   async stillFocused(detect: () => Promise<Foreground | null>) {

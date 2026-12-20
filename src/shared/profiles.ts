@@ -20,6 +20,8 @@ export function profileSettings(s: ProfileSettings): ProfileSettings {
     translation,
     instructions,
     structure,
+    pasteMethod,
+    restoreDelay,
   } = s;
   return {
     tone,
@@ -31,6 +33,8 @@ export function profileSettings(s: ProfileSettings): ProfileSettings {
     translation,
     instructions,
     structure,
+    pasteMethod,
+    restoreDelay,
   };
 }
 

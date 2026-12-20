@@ -45,6 +45,8 @@ export type ProfileSettings = Pick<
   | 'autoPaste'
   | 'instructions'
   | 'structure'
+  | 'pasteMethod'
+  | 'restoreDelay'
 >;
 export interface AppProfile extends ProfileSettings {
   id: string;
@@ -52,7 +54,18 @@ export interface AppProfile extends ProfileSettings {
   program: string;
   skipHistory: boolean;
 }
-export interface AppSettings extends WritingStyle {
+export const QUICK_KEYS = [
+  'rawHotkey',
+  'translateHotkey',
+  'promptHotkey',
+  'recoverHotkey',
+] as const;
+export type QuickKey = (typeof QUICK_KEYS)[number];
+export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
+  pasteMethod: 'default' | 'shift-v' | 'insert';
+  restoreDelay: number;
+  launchAtLogin: boolean;
+  startHidden: boolean;
   acceleration: 'auto' | 'cpu';
   idleMinutes: number;
   voiceDetection: boolean;
@@ -97,6 +110,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   structure: false,
   instructions: '',
   technical: true,
+  pasteMethod: 'default',
+  restoreDelay: 350,
+  launchAtLogin: false,
+  startHidden: false,
+  rawHotkey: '',
+  translateHotkey: '',
+  promptHotkey: '',
+  recoverHotkey: '',
   profiles: [],
   profileId: 'auto',
   tone: 'natural',
@@ -171,6 +192,7 @@ export interface DownloadProgressEvent {
 }
 
 export interface HistoryEntry {
+  needsReview?: boolean;
   id: string;
   createdAt: string;
   mode: DictationMode;
@@ -190,6 +212,8 @@ export interface HistoryEntry {
 
 export interface SystemCapabilities {
   speechBackend?: string;
+  unavailableShortcuts?: QuickKey[];
+  packaged?: boolean;
   platform: NodeJS.Platform;
   displayServer: 'x11' | 'wayland' | 'native';
   uiohookActive: boolean;

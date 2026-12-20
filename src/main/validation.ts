@@ -4,6 +4,7 @@ import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
 import { MODEL_SPECS } from '../shared/models';
 import {
   DEFAULT_SETTINGS,
+  QUICK_KEYS,
   type AppSettings,
   type HistoryEntry,
   type ModelId,
@@ -96,6 +97,14 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   cleanupLlmModel: (v) => knownModel(v, 'llm'),
   hotkey: (v) => shortcut(v, true),
   modeSwitchHotkey: (v) => shortcut(v, false),
+  rawHotkey: (v) => v === '' || shortcut(v, false),
+  translateHotkey: (v) => v === '' || shortcut(v, false),
+  promptHotkey: (v) => v === '' || shortcut(v, false),
+  recoverHotkey: (v) => v === '' || shortcut(v, false),
+  pasteMethod: (v) => v === 'default' || v === 'shift-v' || v === 'insert',
+  restoreDelay: (v) => typeof v === 'number' && [150, 350, 700, 1200, 2000].includes(v),
+  launchAtLogin: bool,
+  startHidden: bool,
   microphoneDeviceId: (v) => boundedText(v, 512) && v.length > 0,
   autoPaste: bool,
   restoreClipboard: bool,
@@ -113,7 +122,13 @@ export function readSettings(
     // Migrate stored profiles only. Live IPC must supply a complete, valid profile.
     const value =
       !strict && key === 'profiles' && Array.isArray(raw)
-        ? raw.map((p) => ({ instructions: '', structure: false, ...p }))
+        ? raw.map((p) => ({
+            instructions: '',
+            structure: false,
+            pasteMethod: 'default',
+            restoreDelay: 350,
+            ...p,
+          }))
         : raw;
     const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
     if (strict) check(valid);
@@ -127,6 +142,14 @@ export function readSettings(
     check(!strict);
     result.hotkey = DEFAULT_SETTINGS.hotkey;
     result.modeSwitchHotkey = DEFAULT_SETTINGS.modeSwitchHotkey;
+  }
+  const assigned = [result.hotkey, result.modeSwitchHotkey];
+  for (const key of QUICK_KEYS) {
+    if (!result[key]) continue;
+    if (assigned.some((a) => acceleratorsConflict(result[key], a, process.platform))) {
+      check(!strict);
+      result[key] = '';
+    } else assigned.push(result[key]);
   }
   return result;
 }
