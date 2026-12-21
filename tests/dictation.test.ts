@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { audioSamples, clearedByCommand, Dictation } from '../src/main/dictation';
-import { DEFAULT_SETTINGS, MAX_SECONDS } from '../src/shared/types';
+import { audioSamples, clearedByCommand, Dictation, LastDictation } from '../src/main/dictation';
+import { DEFAULT_SETTINGS, MAX_SECONDS, type HistoryEntry } from '../src/shared/types';
 
 describe('Dikte oturumu', () => {
   it('yalnızca geçerli kaydı bir kez işler', () => {
@@ -79,8 +79,25 @@ describe('Komutla silinen kayıt', () => {
       expect(clearedByCommand(raw, DEFAULT_SETTINGS)).toBe(true);
   });
 
+  it('her silme komutunu tanır', () => {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      selfCorrections: true,
+      cleanupTier: 'rules-only' as const,
+    };
+    for (const raw of [
+      'Önceki cümleyi sil.',
+      'Merhaba dünya. Önceki cümleyi sil.',
+      'Fix it. Remove the last sentence.',
+      'Erase the previous sentence.',
+      'Yeni paragraf. Son cümleyi sil.',
+    ])
+      expect(clearedByCommand(raw, settings)).toBe(true);
+  });
+
   it('yalnızca yeni paragraf komutunu silme saymaz', () => {
     expect(clearedByCommand('Yeni paragraf.', DEFAULT_SETTINGS)).toBe(false);
+    expect(clearedByCommand('New paragraph. Yeni paragraf.', DEFAULT_SETTINGS)).toBe(false);
   });
 
   it('metin kalınca veya düzeltmeler kapalıyken susar', () => {
@@ -90,5 +107,53 @@ describe('Komutla silinen kayıt', () => {
     const raw = 'Baştan başla.';
     expect(clearedByCommand(raw, { ...DEFAULT_SETTINGS, selfCorrections: false })).toBe(false);
     expect(clearedByCommand(raw, { ...DEFAULT_SETTINGS, cleanupTier: 'off' })).toBe(false);
+  });
+});
+
+describe('Son dikte', () => {
+  const framed = 'Second prompt.\n\nPlease answer in Turkish.';
+  const entry = (id: string, finalText: string, extra: Partial<HistoryEntry> = {}) =>
+    ({ id, finalText, ...extra }) as HistoryEntry;
+  const second = entry('b', 'Second prompt.', { sentText: framed });
+  const first = entry('a', 'First prompt.', {
+    sentText: 'First prompt.\n\nPlease answer in Turkish.',
+  });
+
+  it('başka bir kayıt silinince gönderilen çerçeveli metni korur', () => {
+    const last = new LastDictation();
+    last.sent(framed, false);
+    last.saved('b');
+    last.deleted('a', [second]);
+    expect(last.text).toBe(framed);
+  });
+
+  it('geçmişe yazılmayan son dikteyi kayıt silinince unutmaz', () => {
+    const last = new LastDictation();
+    last.restore([second, first]);
+    last.sent('Not saved.', false);
+    last.deleted('b', [first]);
+    expect(last.text).toBe('Not saved.');
+  });
+
+  it('açılışta gönderilen metni geri yükler', () => {
+    const last = new LastDictation();
+    last.restore([second, first]);
+    expect(last.text).toBe(framed);
+    last.restore([entry('c', 'Old entry.'), first]);
+    expect(last.text).toBe('Old entry.');
+    last.restore([entry('d', 'Bad entry.', { sentText: 3 as unknown as string })]);
+    expect(last.text).toBe('Bad entry.');
+  });
+
+  it('son dikte silinince bir önceki kayda döner, geçmiş temizlenince unutur', () => {
+    const last = new LastDictation();
+    last.restore([second, first]);
+    last.deleted('b', [entry('a', 'First prompt.', { needsReview: true })]);
+    expect(last).toMatchObject({ text: 'First prompt.', needsReview: true });
+    last.deleted('a', []);
+    expect(last).toMatchObject({ text: undefined, needsReview: false });
+    last.sent(framed, false);
+    last.restore([]);
+    expect(last.text).toBeUndefined();
   });
 });

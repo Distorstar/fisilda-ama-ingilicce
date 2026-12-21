@@ -70,14 +70,15 @@ export class Supervisor {
     this.child = worker;
     worker.on('message', (msg) => {
       if (this.child !== worker) return;
-      if (msg.type === 'download-progress') {
+      if (msg.type === 'download-progress' || msg.type === 'download-activity') {
         const head = this.requests.values().next().value;
         if (head?.stall) {
           clearTimeout(head.timer);
           head.timer = undefined;
           this.watchHead();
         }
-        return this.progress(msg.event);
+        if (msg.type === 'download-progress') this.progress(msg.event);
+        return;
       }
       if (msg.type === 'backend') {
         this.backend = msg.name;

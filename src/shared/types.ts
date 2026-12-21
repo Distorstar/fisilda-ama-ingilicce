@@ -206,6 +206,7 @@ export interface HistoryEntry {
   rawWhisperText: string;
   stage1Text: string;
   finalText: string;
+  sentText?: string;
   usedLlm: boolean;
   whisperModel: WhisperModelId;
   cleanupLlmModel?: CleanupLlmModelId;

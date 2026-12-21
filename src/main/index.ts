@@ -4,7 +4,7 @@ import { effectiveSettings, selectProfile, writingPatch } from '../shared/profil
 import { framePrompt } from '../shared/frame';
 import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel } from '../shared/text';
-import { audioSamples, clearedByCommand, Dictation } from './dictation';
+import { audioSamples, clearedByCommand, Dictation, LastDictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -82,8 +82,7 @@ let limitTimer: ReturnType<typeof setTimeout> | undefined;
 let isRecording = false;
 let isLocked = false;
 let isProcessing = false;
-let lastDictationText: string | undefined;
-let lastNeedsReview = false;
+const last = new LastDictation();
 let recovering = false;
 let hideHudTimer: ReturnType<typeof setTimeout> | null = null;
 let modelTask: 'download' | 'delete' | null = null;
@@ -134,7 +133,7 @@ function refreshTray(settings = store.getSettings()): void {
   appTray.refresh({
     settings: recording?.settings ?? effectiveSettings(settings),
     phase,
-    lastDictationText,
+    lastDictationText: last.text,
   });
 }
 
@@ -585,8 +584,7 @@ function registerIpcHandlers(): void {
   handle('history:delete', async (_, id: string) => {
     check(boundedText(id, 128));
     const entries = await store.deleteHistoryItem(id);
-    lastDictationText = entries[0]?.finalText;
-    lastNeedsReview = !!entries[0]?.needsReview;
+    last.deleted(id, entries);
     refreshTray();
     sendToMain('history:changed', entries);
     return entries;
@@ -594,7 +592,7 @@ function registerIpcHandlers(): void {
 
   handle('history:clear', async () => {
     const entries = await store.clearHistory();
-    lastDictationText = undefined;
+    last.restore(entries);
     refreshTray();
     sendToMain('history:changed', entries);
     return entries;
@@ -780,7 +778,7 @@ function registerIpcHandlers(): void {
             : cleared
               ? t(
                   '“Baştan başla” veya “Son cümleyi sil” komutu bu kayıttaki metnin tamamını sildi. Bu sözleri metin olarak yazdırmak için “Son söylediğimi kullan” seçeneğini kapatın.',
-                  'A “Start over” or “Delete the last sentence” command removed everything in this take. Turn off spoken corrections to dictate those words as text.',
+                  'A “Start over” or “Delete the last sentence” command removed everything in this take. Turn off “Resolve spoken corrections” to dictate those words as text.',
                 )
               : t(
                   'Ses algılanmadı. Mikrofonu kontrol edip tekrar deneyin.',
@@ -813,8 +811,8 @@ function registerIpcHandlers(): void {
         }
       }
       if (recording !== job) return;
-      lastDictationText = pasteOutcome.method === 'studio-scratchpad' ? result.finalText : outgoing;
-      lastNeedsReview = !!result.needsReview;
+      const sent = pasteOutcome.method === 'studio-scratchpad' ? result.finalText : outgoing;
+      last.sent(sent, !!result.needsReview);
       let savedEntry: HistoryEntry | undefined;
       let historySaved = true;
       if (settings.saveHistory && store.getSettings().saveHistory) {
@@ -827,6 +825,7 @@ function registerIpcHandlers(): void {
           needsReview: result.needsReview,
           stage1Text: result.stage1Text,
           finalText: result.finalText,
+          sentText: sent !== result.finalText ? sent : undefined,
           usedLlm: result.usedLlm,
           whisperModel: settings.whisperModel,
           cleanupLlmModel:
@@ -840,6 +839,7 @@ function registerIpcHandlers(): void {
         try {
           const updatedHistory = await store.addHistoryEntry(entry);
           savedEntry = entry;
+          if (last.text === sent) last.saved(entry.id);
           sendToMain('history:changed', updatedHistory);
         } catch {
           historySaved = false;
@@ -1134,11 +1134,11 @@ async function quickAction(action: QuickKey) {
   }
   if (isRecording || !hudWindow) return;
   recovering = true;
-  const text = lastDictationText;
-  const active = () => !isQuitting && !mainWindow?.isFocused() && lastDictationText === text;
+  const text = last.text;
+  const active = () => !isQuitting && !mainWindow?.isFocused() && last.text === text;
   let message = t('Son dikte yok', 'No recent dictation');
   try {
-    if (lastNeedsReview && text) message = t('Stüdyoda kontrol edin', 'Review in Studio');
+    if (last.needsReview && text) message = t('Stüdyoda kontrol edin', 'Review in Studio');
     else if (text) {
       message = t('Hedefi kontrol edin', 'Check the target');
       const job = new Dictation(
@@ -1159,7 +1159,7 @@ async function quickAction(action: QuickKey) {
         );
         if (outcome.pasted) message = t('Tekrar yapıştırıldı', 'Pasted again');
         else if (outcome.method === 'clipboard-only') message = t('Kopyalandı', 'Copied');
-      } else if (job.studio && text === lastDictationText) {
+      } else if (job.studio && text === last.text) {
         await clipboard.writeText(text);
         message = t('Kopyalandı', 'Copied');
       }
@@ -1209,8 +1209,7 @@ async function bootstrap(): Promise<void> {
 
   store = new AppStore(userDataDir);
   await store.load();
-  lastDictationText = store.getHistory()[0]?.finalText;
-  lastNeedsReview = !!store.getHistory()[0]?.needsReview;
+  last.restore(store.getHistory());
 
   mlService = new MlService(modelsCacheDir, bundledModelsDir);
   mlService.on('download-progress', (event) => {
@@ -1273,8 +1272,8 @@ async function bootstrap(): Promise<void> {
       cancelRecording();
     },
     onCopyLastDictation: () => {
-      if (lastDictationText) {
-        clipboard.writeText(lastDictationText);
+      if (last.text) {
+        clipboard.writeText(last.text);
       }
     },
     onQuit: () => {
@@ -1301,7 +1300,7 @@ async function bootstrap(): Promise<void> {
     appTray.init({
       settings: effectiveSettings(initialSettings),
       phase: 'idle',
-      lastDictationText,
+      lastDictationText: last.text,
     });
     hotkeyManager.init(false);
   } else {

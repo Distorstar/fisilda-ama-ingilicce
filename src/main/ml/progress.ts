@@ -4,6 +4,7 @@ export function progressReporter(
   modelId: ModelId,
   send: (event: DownloadProgressEvent) => void,
   now: () => number = Date.now,
+  alive: () => void = () => {},
 ) {
   const files = new Map<string, { loaded: number; total: number }>();
   let aggregated = false;
@@ -37,8 +38,15 @@ export function progressReporter(
     const raw = total > 0 ? (loaded / total) * 100 : 0;
     const pct = Math.max(lastPct, Math.min(100, Math.max(0, Number.isFinite(raw) ? raw : 0)));
     lastPct = pct;
-    if (finished) return;
     const time = now();
+    if (finished) {
+      // Without file sizes up front the total can reach 100% while later files still download.
+      if (lastSent !== null && time - lastSent >= 5000) {
+        lastSent = time;
+        alive();
+      }
+      return;
+    }
     if (lastSent !== null && time - lastSent < 100 && pct < 100) return;
     if (pct >= 100) finished = true;
     lastSent = time;

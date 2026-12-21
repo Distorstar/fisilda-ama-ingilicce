@@ -96,6 +96,29 @@ describe('progressReporter', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it('signals activity at most every five seconds once 100% was sent', () => {
+    const sent: DownloadProgressEvent[] = [];
+    let clock = 0;
+    let alive = 0;
+    const report = progressReporter(
+      id,
+      (event) => sent.push(event),
+      () => clock,
+      () => alive++,
+    );
+    report({ status: 'progress_total', loaded: 100, total: 100 });
+    for (let i = 0; i < 600; i++) {
+      clock += 100;
+      report({ status: 'progress_total', loaded: 100 + i, total: 1000 });
+      report({ status: 'progress', file: 'b.onnx', loaded: i, total: 900 });
+    }
+    expect(sent).toHaveLength(1);
+    expect(alive).toBe(12);
+    clock += 60000;
+    report({ status: 'done', file: 'b.onnx' });
+    expect(alive).toBe(12);
+  });
+
   it('sums files without progress_total and stays monotonic when a file starts late', () => {
     const { sent, report, tick } = harness();
     report({ status: 'progress', file: 'a.onnx', loaded: 50, total: 100 });

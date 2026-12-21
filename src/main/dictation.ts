@@ -6,6 +6,7 @@ import {
   type QuickKey,
   type AppSettings,
   type DictationSource,
+  type HistoryEntry,
 } from '../shared/types';
 import { check } from './validation';
 import { spokenEdits } from './cleanup/prompt';
@@ -115,13 +116,41 @@ export function audioSamples(samples: unknown): Float32Array {
   return samples;
 }
 
-const ERASE = /son cümleyi sil|baştan başla|delete (?:the )?(?:last|previous) sentence|start (?:over|again)/iu;
+// Only an erase command removes words; a take of new paragraph commands has none to remove.
+const PARAGRAPH = /yeni paragraf|new paragraph/giu;
 
 export function clearedByCommand(raw: string, settings: AppSettings): boolean {
   return (
     settings.selfCorrections &&
     settings.cleanupTier !== 'off' &&
-    ERASE.test(raw) &&
+    /\p{L}/u.test(raw.replace(PARAGRAPH, '')) &&
     !spokenEdits(raw).trim()
   );
+}
+
+// The recover shortcut and the tray copy repeat exactly what the last take sent.
+export class LastDictation {
+  text?: string;
+  needsReview = false;
+  private id?: string;
+
+  sent(text: string | undefined, needsReview: boolean, id?: string) {
+    this.text = text;
+    this.needsReview = needsReview;
+    this.id = id;
+  }
+
+  saved(id: string) {
+    this.id = id;
+  }
+
+  restore([entry]: HistoryEntry[]) {
+    if (!entry) return this.sent(undefined, false);
+    const text = typeof entry.sentText === 'string' ? entry.sentText : entry.finalText;
+    this.sent(text, !!entry.needsReview, entry.id);
+  }
+
+  deleted(id: string, history: HistoryEntry[]) {
+    if (id === this.id) this.restore(history);
+  }
 }

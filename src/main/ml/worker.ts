@@ -351,8 +351,11 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     }
 
     case 'download-model': {
-      const report = progressReporter(msg.modelId, (event) =>
-        port.postMessage({ type: 'download-progress', event }),
+      const report = progressReporter(
+        msg.modelId,
+        (event) => port.postMessage({ type: 'download-progress', event }),
+        Date.now,
+        () => port.postMessage({ type: 'download-activity' }),
       );
       try {
         if (msg.modelId === TRANSLATOR) await loadTranslator(cacheDir, report);
@@ -516,11 +519,12 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           rawWhisperText = draft = await recognize(false);
         }
       }
+      // The Turkish source already applied the spoken commands and corrections.
       const stage1Text = processText
         ? deterministicSmartCleanup(draft, {
             targetLanguage,
             tone: msg.tone,
-            selfCorrections: msg.selfCorrections,
+            selfCorrections: info.correctedSource ? false : msg.selfCorrections,
           })
         : draft;
       let finalText = vocabulary(

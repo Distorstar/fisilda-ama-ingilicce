@@ -266,6 +266,64 @@ describe('worker Turkish-first glossary', () => {
   });
 });
 
+describe('worker Turkish-first spoken edits', () => {
+  const english: Record<string, string> = {
+    'Bu paragrafı kısalt.': 'Shorten this paragraph.',
+    'Son cümleyi kaldır.': 'Remove the last sentence.',
+    'E-postayı daha resmi yaz.': 'Write the email more formally.',
+    'Önceki cümleyi çıkar.': 'Erase the previous sentence.',
+    'Kod hâlâ hatalı.': 'The code is still wrong.',
+    'Yeniden başla.': 'Start again.',
+    'Bunu yaz.': 'Write this.',
+  };
+  function cleanup(text: string) {
+    pipeline.mockImplementation(async (task: string) => {
+      if (task !== 'translation') throw new Error('unexpected ' + task);
+      return Object.assign(
+        vi.fn(async (input: string) => [{ translation_text: english[input] ?? input }]),
+        { dispose: vi.fn() },
+      );
+    });
+    return request({
+      type: 'test-cleanup',
+      text,
+      mode: 'tr-to-en',
+      tone: 'natural',
+      translation: 'source',
+      translationCacheDir: state.tmp,
+      selfCorrections: true,
+      cleanupTier: 'rules-only',
+      useLlm: false,
+      cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+      llmDownloaded: false,
+      terms: [],
+    });
+  }
+
+  it.each([
+    [
+      'Bu paragrafı kısalt. Son cümleyi kaldır.',
+      'Shorten this paragraph. Remove the last sentence.',
+    ],
+    [
+      'E-postayı daha resmi yaz. Önceki cümleyi çıkar.',
+      'Write the email more formally. Erase the previous sentence.',
+    ],
+    ['Kod hâlâ hatalı. Yeniden başla.', 'The code is still wrong. Start again.'],
+  ])('does not run the commands again on the translation of %s', async (text, expected) => {
+    const reply = await cleanup(text);
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { stage1Text: expected, finalText: expected },
+    });
+  });
+
+  it('still applies the Turkish commands before translating', async () => {
+    const reply = await cleanup('Bunu yaz. Son cümleyi sil. Bu paragrafı kısalt.');
+    expect(reply).toMatchObject({ ok: true, result: { finalText: 'Shorten this paragraph.' } });
+  });
+});
+
 describe('worker review notes', () => {
   function translator(translate: (input: string) => string) {
     return Object.assign(
