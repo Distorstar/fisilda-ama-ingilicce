@@ -1,11 +1,11 @@
-import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
+import { OLD_TRANSLATOR, TRANSLATOR, type TranslationInfo } from '../../shared/types';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { app, utilityProcess } from 'electron';
 import workerPath from './worker?modulePath';
 import { Supervisor } from './supervisor';
-import { getModelSpec, MODEL_SPECS } from '../../shared/models';
+import { getModelSpec, isTranslator, MODEL_SPECS, needsTranslator } from '../../shared/models';
 import type {
   AppSettings,
   CleanupLlmModelId,
@@ -145,7 +145,8 @@ export class MlService extends EventEmitter {
 
   public async listModels(settings: AppSettings): Promise<ModelStatus[]> {
     await fs.mkdir(this.cacheDir, { recursive: true });
-    return Promise.all(
+    const translator = (await this.translator())?.id;
+    const listed = await Promise.all(
       MODEL_SPECS.map(async (spec) => {
         const loc = await this.resolveModelLocation(spec.id);
         const sizeBytesOnDisk =
@@ -153,8 +154,8 @@ export class MlService extends EventEmitter {
         const active =
           spec.kind === 'whisper'
             ? settings.whisperModel === spec.id
-            : spec.id === TRANSLATOR
-              ? settings.translation === 'source'
+            : isTranslator(spec.id)
+              ? spec.id === translator && settings.translation === 'source'
               : settings.cleanupLlmModel === spec.id;
         return {
           ...spec,
@@ -166,6 +167,15 @@ export class MlService extends EventEmitter {
         };
       }),
     );
+    return listed.filter((model) => !model.retired || model.downloaded);
+  }
+
+  /** The best translation model on disk. */
+  private async translator() {
+    for (const id of [TRANSLATOR, OLD_TRANSLATOR] as const) {
+      const { cacheRootDir } = await this.resolveModelLocation(id);
+      if (cacheRootDir) return { id, cacheRootDir };
+    }
   }
 
   public async downloadModel(modelId: ModelId): Promise<void> {
@@ -201,6 +211,29 @@ export class MlService extends EventEmitter {
     return true;
   }
 
+  // Loads the translator and works through finished sentences while the user is still talking.
+  // Nothing depends on the outcome: the take itself translates whatever is missing.
+  public async translateAhead(settings: AppSettings, text = ''): Promise<void> {
+    const options = await this.translationOptions(settings);
+    if (!options.translationModel) return;
+    await this.engine.call({
+      type: 'translate-ahead',
+      ...this.editingOptions(settings),
+      ...options,
+      selfCorrections: settings.selfCorrections,
+      cleanupTier: settings.cleanupTier,
+      text,
+    });
+  }
+
+  /** Turkish is written down first when the user chose that, or when the model can do nothing else. */
+  public writesTurkishFirst(settings: AppSettings): boolean {
+    return (
+      settings.mode === 'tr-to-en' &&
+      (settings.translation === 'source' || needsTranslator(settings.whisperModel))
+    );
+  }
+
   private editingOptions(s: AppSettings) {
     return {
       editor: s.editor,
@@ -208,13 +241,18 @@ export class MlService extends EventEmitter {
       instructions: s.instructions,
       structure: s.structure,
       terms: s.terms,
+      snippets: s.snippets,
       technical: s.technical,
     };
   }
   private async translationOptions(settings: AppSettings) {
-    if (settings.mode !== 'tr-to-en' || settings.translation === 'direct') return {};
-    const loc = await this.resolveModelLocation(TRANSLATOR);
-    return { translation: settings.translation, translationCacheDir: loc.cacheRootDir };
+    if (!this.writesTurkishFirst(settings)) return {};
+    const found = await this.translator();
+    return {
+      translation: 'source' as const,
+      translationModel: found?.id,
+      translationCacheDir: found?.cacheRootDir,
+    };
   }
 
   public async transcribeAndClean(

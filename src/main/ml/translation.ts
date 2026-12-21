@@ -24,8 +24,9 @@ const trUnits = 'sıfır bir iki üç dört beş altı yedi sekiz dokuz'.split('
 const enUnits = 'zero one two three four five six seven eight nine'.split(' ');
 const trTens = 'on yirmi otuz kırk elli altmış yetmiş seksen doksan'.split(' ');
 const enTens = 'ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
-const enTeens =
-  'eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const enTeens = 'eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(
+  ' ',
+);
 const trScales = ['bin', 'milyon', 'milyar'];
 const enScales = ['thousand', 'million', 'billion'];
 const enOptional: Record<string, number> = { both: 2, twice: 2, couple: 2, dozen: 12 };
@@ -47,12 +48,7 @@ function digitValue(token: string, tr: boolean) {
   return Number.isNaN(value) ? token : String(value);
 }
 
-function numberWord(
-  token: string,
-  tr: boolean,
-  previous = '',
-  next = '',
-): NumberWord | undefined {
+function numberWord(token: string, tr: boolean, previous = '', next = ''): NumberWord | undefined {
   // "başlığın altı", "altı çizili": may be below / underline rather than six.
   if (
     tr &&
@@ -278,11 +274,13 @@ export async function translateSource(
   translate: (part: string) => Promise<string>,
   flag: (note: ReviewNote) => void = () => {},
 ): Promise<string> {
-  if (source.includes('\n\n')) {
-    const paragraphs = [];
-    for (const paragraph of source.split(/\n\n+/u))
-      paragraphs.push(await translateSource(paragraph, translate, flag));
-    return paragraphs.join('\n\n');
+  if (source.includes('\n')) {
+    let out = '';
+    for (const line of source.split(/(\n+)/u)) {
+      const [, number = '', text] = /^(\d+\. )?(.*)$/su.exec(line)!;
+      out += number + (text.trim() ? await translateSource(text, translate, flag) : text);
+    }
+    return out;
   }
   const english: string[] = [];
   for (const part of translationChunks(source)) {

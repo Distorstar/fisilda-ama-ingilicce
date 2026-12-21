@@ -9,13 +9,20 @@ export type CleanupTier = 'rules-and-llm' | 'rules-only' | 'off';
 export type WhisperModelId =
   | 'onnx-community/whisper-base'
   | 'onnx-community/whisper-small'
-  | 'onnx-community/whisper-medium-ONNX';
+  | 'onnx-community/whisper-medium-ONNX'
+  | 'onnx-community/whisper-large-v3-turbo';
 
 export type CleanupLlmModelId =
-  'onnx-community/Qwen2.5-0.5B-Instruct' | 'onnx-community/Qwen2.5-1.5B-Instruct';
+  | 'onnx-community/Qwen2.5-0.5B-Instruct'
+  | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
-export const TRANSLATOR = 'Xenova/opus-mt-tr-en';
-export type ModelId = WhisperModelId | CleanupLlmModelId | typeof TRANSLATOR;
+export const TRANSLATOR = 'konstbet/Hy-MT3-1.8B-ONNX';
+/** Offered before 0.7. Still used by people who downloaded it, no longer offered to others. */
+export const OLD_TRANSLATOR = 'Xenova/opus-mt-tr-en';
+export type TranslatorId = typeof TRANSLATOR | typeof OLD_TRANSLATOR;
+export type ModelId = WhisperModelId | CleanupLlmModelId | TranslatorId;
+/** The pair behind the accuracy upgrade: Turkish speech to text, then text to English. */
+export const ACCURATE_WHISPER = 'onnx-community/whisper-large-v3-turbo';
 
 export type ModelKind = 'whisper' | 'llm' | 'translation';
 
@@ -25,6 +32,12 @@ export type UiLanguage = 'tr' | 'en';
 export interface Term {
   heard: string;
   written: string;
+}
+
+/** Say the trigger, get the text. */
+export interface Snippet {
+  trigger: string;
+  text: string;
 }
 
 export type Tone = 'natural' | 'prompt' | 'formal' | 'casual';
@@ -86,6 +99,7 @@ export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
   uiLanguage: UiLanguage;
   translation: 'direct' | 'source';
   terms: Term[];
+  snippets: Snippet[];
   paragraph: boolean;
   mode: DictationMode;
   sameLanguageSource: SpokenLanguage;
@@ -129,6 +143,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   tone: 'natural',
   selfCorrections: true,
   terms: [],
+  snippets: [],
   translation: 'direct',
   paragraph: false,
   mode: 'tr-to-en',
@@ -175,6 +190,12 @@ export interface ModelSpec {
   approxSizeMb: number;
   recommended: boolean;
   dtype: DtypeConfig;
+  /** Exact Hugging Face version to download. */
+  revision?: string;
+  /** Listed only while it is on disk. */
+  retired?: boolean;
+  /** Writes down speech but cannot translate it. */
+  sourceOnly?: boolean;
   description: string;
   descriptionEn: string;
 }

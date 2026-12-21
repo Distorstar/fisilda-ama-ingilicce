@@ -6,13 +6,13 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel } from '../shared/text';
 import { audioSamples, clearedByCommand, Dictation, LastDictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
+import { isTranslator, needsTranslator } from '../shared/models';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ipcMain, session } from 'electron';
 import type { HotkeyAction } from '../shared/hotkeys';
 import {
   DEFAULT_SETTINGS,
-  TRANSLATOR,
   MAX_SECONDS,
   QUICK_KEYS,
   type QuickKey,
@@ -233,15 +233,18 @@ function startRecording(
   });
   mlService.engine.setRecording(true);
   void mlService.prepareWhisper(settings.whisperModel).then(
-    (present) => {
+    async (present) => {
       if (!present && probe !== 'takes')
-        abortTake(
+        return abortTake(
           job,
           t(
             'Konuşma modeli yüklü değil. Modeller sekmesinden indirin.',
             'No speech model is installed. Download one in Models.',
           ),
         );
+      await job.ready;
+      if (recording !== job || probe) return;
+      await mlService.translateAhead(job.settings);
     },
     () => {
       // A normal transcription will retry and report any persistent load error.
@@ -400,8 +403,7 @@ async function applySettingsPatch(
     if (options.showModeHudToast) return store.getSettings();
     check(!changingShortcut);
   }
-  if (patch.acceleration !== undefined)
-    check(modelTask === null && !isRecording && !isProcessing);
+  if (patch.acceleration !== undefined) check(modelTask === null && !isRecording && !isProcessing);
   const wasEnabled = store.getSettings().launchAtLogin;
   const updated = await store.updateSettings(patch);
   if (
@@ -551,15 +553,25 @@ function registerIpcHandlers(): void {
     changeModel(modelId, 'delete', async () => {
       await mlService.deleteModel(modelId);
       const currentSettings = store.getSettings();
-      if (modelId === TRANSLATOR || modelId === currentSettings.cleanupLlmModel) {
+      const translatorLeft = (await mlService.listModels(currentSettings)).some(
+        (m) => m.kind === 'translation' && m.downloaded,
+      );
+      const noTranslator = isTranslator(modelId) && !translatorLeft;
+      if (noTranslator || modelId === currentSettings.cleanupLlmModel) {
         const fallback = (s: Pick<AppSettings, 'translation' | 'cleanupTier'>) =>
-          modelId === TRANSLATOR
+          noTranslator
             ? { translation: 'direct' as const }
             : currentSettings.editor === 'qwen' && s.cleanupTier === 'rules-and-llm'
               ? { cleanupTier: 'rules-only' as const }
               : {};
+        // A speech model that only writes Turkish is of no use for English without a translator.
+        const speech =
+          noTranslator && needsTranslator(currentSettings.whisperModel)
+            ? { whisperModel: DEFAULT_SETTINGS.whisperModel }
+            : {};
         return mlService.listModels(
           await applySettingsPatch({
+            ...speech,
             ...fallback(currentSettings),
             profiles: currentSettings.profiles.map((p) => ({ ...p, ...fallback(p) })),
           }),
@@ -708,7 +720,7 @@ function registerIpcHandlers(): void {
     if (recording !== job || !isRecording) return;
     check(job.stream.length + block.length <= MAX_SECONDS * 16000);
     const s = job.settings;
-    const source = s.mode === 'tr-to-en' && s.translation === 'source';
+    const source = mlService.writesTurkishFirst(s);
     job.stream.push(
       block,
       async (samples) => {
@@ -718,11 +730,13 @@ function registerIpcHandlers(): void {
           sameLanguageSource: source ? 'turkish' : s.sameLanguageSource,
           cleanupTier: 'off',
           translation: 'direct',
-          terms: [],
+          snippets: [],
         });
         return segment.rawWhisperText;
       },
       (text) => {
+        if (source && isRecording && recording === job)
+          void mlService.translateAhead(s, text).catch(() => undefined);
         if (isRecording && recording === job)
           sendToMain('hud:state', {
             phase: 'listening',

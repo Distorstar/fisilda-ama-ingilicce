@@ -1,5 +1,6 @@
 import { applyTerms } from '../../shared/text';
 import type { Term } from '../../shared/types';
+import { productNames, technicalTerms } from './terms';
 
 const names: Record<string, string[]> = {
   Supabase: ['supa base', 'supa beys', 'supabeys', 'süpa beys', 'supa bays', 'supa bes'],
@@ -41,7 +42,12 @@ const caseSuffix = /^(?:[ıiuü]|y[ıiuü]|[ae]|y[ae]|[dt][ae]n?|n?[ıiuü]n|y?l
 export const literalPattern =
   /`[^`]+`|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.\w+|--[\w-]+(?:=\S+)?|(?:[\w.-]+\/)+[\w.-]+|\b[\w-]+\.(?:ts|tsx|js|py|json|md|css|html|rs|jsx)\b|\b\w+_\w+\b/gu;
 
-export function vocabulary(text: string, terms: Term[] = [], technical = true) {
+export function vocabulary(
+  text: string,
+  terms: Term[] = [],
+  technical = true,
+  turkish = /[ıİğĞüÜşŞçÇöÖ]/u.test(text),
+) {
   const dict = technical ? [...terms, ...aliases] : terms;
   if (!dict.length) return text;
   const candidates = dict
@@ -74,13 +80,16 @@ export function vocabulary(text: string, terms: Term[] = [], technical = true) {
         return matches.size === 1 ? [...matches][0] : word;
       })
     : corrected;
-  return normalized.replace(/\uE002(\d+)\uE003/gu, (_, i) => literals[Number(i)]);
+  return (technical ? technicalTerms(normalized, turkish) : normalized).replace(
+    /\uE002(\d+)\uE003/gu,
+    (_, i) => literals[Number(i)],
+  );
 }
 
 const turkishAcronyms = new Set(['ABD', 'AB', 'KDV', 'BM', 'TC', 'TL', 'TBMM', 'YZ', 'SGK']);
 function protectedNames(source: string, terms: Term[]) {
   const namesInSource = [
-    ...Object.keys(names),
+    ...productNames,
     ...terms.map((t) => t.written),
     ...(source.match(literalPattern) ?? []),
     ...(source.match(/(?<![\p{L}\p{N}_])[A-Z]{2,12}(?![\p{L}\p{N}_])/gu) ?? []).filter(
@@ -100,12 +109,15 @@ export function lostNames(source: string, output: string, terms: Term[] = []) {
 // Never commit a retry if a slot was duplicated, altered or dropped.
 export async function protectTranslation(
   part: string,
-  translate: (s: string) => Promise<string>,
+  translate: (s: string, names?: string[]) => Promise<string>,
   terms: Term[] = [],
 ) {
   const first = await translate(part);
   if (!lostNames(part, first, terms)) return first;
   const protectedParts = protectedNames(part, terms).sort((a, b) => b.length - a.length);
+  // A translation model that accepts a glossary usually only needs to be told once.
+  const told = await translate(part, protectedParts);
+  if (!lostNames(part, told, terms)) return told;
   if (!protectedParts.length || protectedParts.length > 24) return first;
   const pattern = new RegExp(
     protectedParts.map((p) => p.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&')).join('|'),

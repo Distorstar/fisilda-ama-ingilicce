@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRANSLATOR, type TranslationInfo } from '../src/shared/types';
+import { OLD_TRANSLATOR, TRANSLATOR, type TranslationInfo } from '../src/shared/types';
 
 const state = vi.hoisted(() => ({
   tmp: '',
@@ -253,6 +253,7 @@ describe('worker Turkish-first glossary', () => {
       mode: 'tr-to-en',
       tone: 'natural',
       translation: 'source',
+      translationModel: OLD_TRANSLATOR,
       translationCacheDir: state.tmp,
       selfCorrections: false,
       cleanupTier: 'off',
@@ -290,6 +291,7 @@ describe('worker Turkish-first spoken edits', () => {
       mode: 'tr-to-en',
       tone: 'natural',
       translation: 'source',
+      translationModel: OLD_TRANSLATOR,
       translationCacheDir: state.tmp,
       selfCorrections: true,
       cleanupTier: 'rules-only',
@@ -342,6 +344,7 @@ describe('worker review notes', () => {
       mode: 'tr-to-en',
       tone: 'natural',
       translation: 'source',
+      translationModel: OLD_TRANSLATOR,
       translationCacheDir: state.tmp,
       selfCorrections: false,
       cleanupTier: 'off',
@@ -434,6 +437,7 @@ describe('worker review notes', () => {
       ...audio,
       mode: 'tr-to-en',
       translation: 'source',
+      translationModel: OLD_TRANSLATOR,
       translationCacheDir: state.tmp,
     });
     expect(reply).toMatchObject({
@@ -445,7 +449,7 @@ describe('worker review notes', () => {
   });
 
   it.each([
-    ['the translation fails', { translationCacheDir: state.tmp }],
+    ['the translation fails', { translationModel: OLD_TRANSLATOR, translationCacheDir: state.tmp }],
     ['the translation model is missing', {}],
   ])('leaves a take with a Turkish prefix to the caller when %s', async (_, options) => {
     const tasks: string[] = [];

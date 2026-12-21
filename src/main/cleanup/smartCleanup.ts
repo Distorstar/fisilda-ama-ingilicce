@@ -1,3 +1,4 @@
+import { spokenCode, spokenList, spokenPunctuation } from './formatting';
 import { literalPattern, spokenEdits } from './prompt';
 import { correctValues } from './corrections';
 import { applyTone, tonePrompt } from './style';
@@ -183,7 +184,7 @@ const SELF_CORRECTION_REGEX = new RegExp(
 );
 
 const WEAK_CORRECTION_REGEX =
-  /([,;:\-]?)\s+(?<![\p{L}\p{N}])(pardon|yok,?\s+yok|hayır,?\s+hayır|yanlış\s+söyledim|daha\s+doğrusu|no,?\s+no|or\s+rather)(?![\p{L}\p{N}])([,;:\-]?)\s+/giu;
+  /([,;:\-]?)\s+(?<![\p{L}\p{N}])(pardon|yok,?\s+yok|hayır,?\s+hayır|yanlış\s+söyledim|daha\s+doğrusu|yok|hayır|dur|no,?\s+no|or\s+rather|actually)(?![\p{L}\p{N}])([,;:\-]?)\s+/giu;
 
 const WEAK_ANCHOR_STOP_WORDS = new Set([
   'bu',
@@ -226,7 +227,7 @@ function normalizeToken(token: string): string {
  * visible instead of a guessed word being deleted.
  */
 function resolveSelfCorrections(text: string): string {
-  let current = maskNonTerminalPeriods(correctValues(text));
+  let current = maskNonTerminalPeriods(correctValues(resolveCancellations(text)));
   let skipFrom = 0;
   let edits = 0;
 
@@ -361,12 +362,30 @@ function caseEnding(word: string): string {
     .replace(/[dt]/gu, 'D');
 }
 
+const isName = (word: string) => /^\p{Lu}/u.test(word);
+
+// "Delete the file, never mind." and "Bunu sil, boşver." take the whole thought back. The cue has
+// to close a sentence and stand apart from it: "Onu boşver" and "Never mind the gap" are kept.
+const CANCEL =
+  '(?:scratch that|never ?mind|forget (?:it|that)|boş ?ver|vazgeçtim|unut gitsin|bunu yazma)';
+const CANCELLED_CLAUSE = new RegExp(
+  `(^|[.!?…]\\s+)[^.!?…]*[,;–—-]\\s*(?:(?:no|oh|ya|yok|neyse|aslında|actually),?\\s+)?${CANCEL}[.!]*(?=\\s|$)`,
+  'giu',
+);
+const CANCELLED_SENTENCE = new RegExp(
+  `(^|[.!?…]\\s+)[^.!?…]+[.!?…]+\\s+(?:(?:no|oh|ya|yok|neyse|actually),?\\s+)?${CANCEL}[.!]*(?=\\s|$)`,
+  'giu',
+);
+function resolveCancellations(text: string): string {
+  return text.replace(CANCELLED_CLAUSE, '$1').replace(CANCELLED_SENTENCE, '$1').trim();
+}
+
 function applyWeakCorrection(text: string, match: RegExpExecArray): string | undefined {
   const before = text.slice(0, match.index);
   const after = text.slice(match.index + match[0].length).trim();
   if (!after || /[.!?]$/u.test(before)) return undefined;
   // "Ali’ye yanlış söyledim" is also a plain statement; as a correction a pause sets it off
-  if (!match[1] && /^yanlış/iu.test(match[2])) return undefined;
+  if (!match[1] && /^(?:yanlış|yok$|hayır$|dur$|actually)/iu.test(match[2])) return undefined;
 
   const boundary = /^[\s\S]*(?:[!?]|\.(?=\s))/u.exec(before);
   const sentencePrefix = boundary ? boundary[0] : '';
@@ -418,6 +437,10 @@ function applyWeakCorrection(text: string, match: RegExpExecArray): string | und
     }
   }
 
+  // "Use Redux, actually Zustand." swaps one name for another when nothing else follows.
+  if (cut === -1 && lastRight === 0 && isName(lastLeft) && left.length > 1 && isName(right[0]))
+    cut = left.length - 1;
+
   if (cut === -1) return undefined;
   const joinedLeft = [sentencePrefix.trim(), ...left.slice(0, cut)].filter(Boolean).join(' ');
   return [joinedLeft, after].filter(Boolean).join(' ');
@@ -453,12 +476,41 @@ function resolveWeakCorrections(text: string): string {
 // A filler that opens the text or a sentence takes its own comma with it, so the sentence
 // break survives and the tone still sees the request: "Um, fix it." -> "Fix it."
 const OPENING_FILLERS =
-  /(^|[.!?]\s+)(?:(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+|[Iı]ı+|e{3,}|ö{3,}|m{3,})(?:\s*(?:,|\.{3}|…))?\s+)+(?=\S)/giu;
+  /(^|[.!?]\s+)(?:(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+|[Iı]ı+h*|[ıi]h+m*|e{2,}|ö{2,}|m{3,})(?:\s*(?:,|\.{3}|…))?\s+)+(?=\S)/giu;
 // English only, and only with a comma: Turkish "er" is a word ("er ya da geç"), "ER" an acronym.
 const OPENING_ER = /(^|[.!?]\s+)[Ee]r\s*(?:,|\.{3}|…)\s*(?=\S)/gu;
 
+// "EE", "UM" and "ÖÖ" in capitals are abbreviations, not hesitation.
+const keepCapitals = (kept: string) => (match: string, lead: string) =>
+  /(?<!\p{L})\p{Lu}{2,}(?!\p{L})/u.test(match) ? match : kept === '$1' ? lead : kept;
+
+// Words that only fill a pause. Each one needs the commas Whisper writes around a pause:
+// "It is, like, broken" loses it, "It looks like a bug" does not.
+const PAUSE_WORDS =
+  'like|basically|literally|sort of|kind of|i guess|you see|işte|böyle|ya|nasıl desem|nasıl diyeyim|ne diyeyim|nasıl anlatsam|nasıl söylesem|ne bileyim';
+const PAUSED = new RegExp(`,\\s*(?:${PAUSE_WORDS})\\s*,\\s*`, 'giu');
+const PAUSED_OPENING = new RegExp(
+  `(^|[.!?]\\s+)(?:(?:(?:ok|okay|all ?right|right|well),?\\s+)?so|basically|${PAUSE_WORDS})\\s*,\\s*(?=\\S)`,
+  'giu',
+);
+const PAUSED_ENDING = new RegExp(
+  `,\\s*(?:i guess|you see|işte|ya|nasıl desem|ne bileyim)\\s*(?=[.!?]|$)`,
+  'giu',
+);
+// "The user, the user should…" and a decoder stuck on one phrase. Digits may repeat on purpose.
+const REPEATED_PHRASE =
+  /(?<![\p{L}\p{N}_])((?:[\p{L}'’]+[ ,]+){1,7}[\p{L}'’]+)(?:[ ,.]+\1(?![\p{L}\p{N}_'’]))+/giu;
+const BROKEN_WORD = /(?<![\p{L}\p{N}_-])(\p{L}{1,5})(?:-|…|\.{3})\s+(?=\1\p{L})/giu;
+
 function stripFillers(text: string, allowCorrections: boolean, english: boolean): string {
-  let out = text.replace(OPENING_FILLERS, '$1');
+  let out = text
+    .replace(OPENING_FILLERS, keepCapitals('$1'))
+    .replace(BROKEN_WORD, '')
+    .replace(REPEATED_PHRASE, '$1');
+  for (let previous = ''; previous !== out; ) {
+    previous = out;
+    out = out.replace(PAUSED, ' ').replace(PAUSED_OPENING, '$1').replace(PAUSED_ENDING, '');
+  }
   if (english) out = out.replace(OPENING_ER, '$1').replace(OPENING_FILLERS, '$1');
 
   // Strip English & international hesitation fillers (requires err+ with 2+ r's so Turkish "er" is preserved)
@@ -468,7 +520,10 @@ function stripFillers(text: string, allowCorrections: boolean, english: boolean)
   );
 
   // Strip elongated Turkish hesitation sounds (requires 2+ ı or 3+ e/ö/m so valid words like "o", "e" are safe)
-  out = out.replace(/(?:^|[\s,]+)(?:[Iı]ı+|e{3,}|ö{3,}|m{3,})(?=[,\s.!?]|$)/giu, ' ');
+  out = out.replace(
+    /(?:^|[\s,]+)(?:[Iı]ı+h*|[ıi]h+m*|e{2,}|ö{2,}|m{3,})(?=[,\s.!?]|$)/giu,
+    keepCapitals(' '),
+  );
 
   // Strip parenthetical "you know"
   out = out.replace(/(?:^|,\s*)you know(?=[,.!?]|$)/giu, (m) => (m.startsWith(',') ? ',' : ' '));
@@ -645,7 +700,7 @@ function cleanupPunctuationAndCasing(
 
   // Add terminal period for full clauses (>= 2 words) lacking terminal punctuation
   const wordCount = out.split(/\s+/).filter(Boolean).length;
-  if (wordCount >= 2 && !/[.!?:;…]$/.test(out)) {
+  if (wordCount >= 2 && !/[.!?:;…]$/.test(out) && !/^\d+\. /.test(out)) {
     out += isTurkish && TURKISH_QUESTION_END.test(out) ? '?' : '.';
   }
 
@@ -654,10 +709,21 @@ function cleanupPunctuationAndCasing(
 
 export function deterministicSmartCleanup(rawText: string, options: CleanupOptions): string {
   const edited = options.selfCorrections === false ? rawText : spokenEdits(rawText);
-  return edited
-    .split(/\n\s*\n/u)
-    .map((line) => cleanParagraph(line, options))
+  const formatted = edited
+    .split(/(`[^`]+`|"[^"]+"|“[^”]+”)/u)
+    .map((part, i) => (i % 2 ? part : spokenPunctuation(spokenCode(part))))
+    .join('');
+  return formatted
+    .split(/\n[^\S\n]*\n\s*/u)
+    .map((paragraph) =>
+      paragraph
+        .split('\n')
+        .map((line) => cleanParagraph(line, options))
+        .filter(Boolean)
+        .join('\n'),
+    )
     .filter(Boolean)
+    .map(spokenList)
     .join('\n\n');
 }
 
@@ -674,20 +740,14 @@ function cleanParagraph(rawText: string, options: CleanupOptions): string {
     options.selfCorrections === false
       ? maskNonTerminalPeriods(trimmed)
       : resolveSelfCorrections(trimmed);
-  out = stripFillers(
-    out,
-    options.selfCorrections !== false,
-    options.targetLanguage === 'english',
-  );
+  out = stripFillers(out, options.selfCorrections !== false, options.targetLanguage === 'english');
   out = collapseStutters(out, options.targetLanguage !== 'english');
   out = normalizeTechTerms(out);
   // A masked period that a stripped filler left at the end closes the text, so the tone sees it
   out = out.replace(/\uE002[\s.,;]*$/u, '.');
   out = applyTone(out, options.tone);
   out = cleanupPunctuationAndCasing(out, options.targetLanguage);
-  return out
-    .replace(/\uE002/gu, '.')
-    .replace(/\uE000(\d+)\uE001/gu, (_, n) => literals[Number(n)]);
+  return out.replace(/\uE002/gu, '.').replace(/\uE000(\d+)\uE001/gu, (_, n) => literals[Number(n)]);
 }
 
 export function buildCleanupChatMessages(

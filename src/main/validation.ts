@@ -10,6 +10,7 @@ import {
   type HistoryEntry,
   type ModelId,
   type ProfileSettings,
+  type Snippet,
   type Term,
 } from '../shared/types';
 
@@ -72,6 +73,16 @@ export function validTerm(t: unknown): t is Term {
   );
 }
 
+export function validSnippet(s: unknown): s is Snippet {
+  return (
+    plainObject(s) &&
+    boundedText(s.trigger, 60) &&
+    boundedText(s.text, 4000) &&
+    /[\p{L}\p{N}]/u.test(s.trigger) &&
+    !!s.text.trim()
+  );
+}
+
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   acceleration: (v) => v === 'auto' || v === 'cpu',
   idleMinutes: (v) => typeof v === 'number' && [0, 1, 5, 15, 30].includes(v),
@@ -102,6 +113,10 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
     Array.isArray(v) &&
     v.length <= 100 &&
     v.every((term) => validTerm(term) && Object.keys(term).length === 2),
+  snippets: (v) =>
+    Array.isArray(v) &&
+    v.length <= 100 &&
+    v.every((snippet) => validSnippet(snippet) && Object.keys(snippet).length === 2),
   mode: (v) => v === 'tr-to-en' || v === 'same-language',
   sameLanguageSource: (v) => v === 'turkish' || v === 'english' || v === 'auto',
   cleanupTier: (v) => v === 'rules-only' || v === 'rules-and-llm' || v === 'off',
@@ -162,6 +177,16 @@ function storedTerms(raw: unknown[], repair: () => void): Term[] {
   return kept;
 }
 
+function storedSnippets(raw: unknown[], repair: () => void): Snippet[] {
+  const kept: Snippet[] = [];
+  for (const s of raw) {
+    if (validSnippet(s) && kept.length < 100) kept.push({ trigger: s.trigger, text: s.text });
+    else repair();
+  }
+  return kept;
+}
+const stored = { profiles: storedProfiles, terms: storedTerms, snippets: storedSnippets };
+
 export function readSettings(
   input: unknown,
   base: AppSettings = DEFAULT_SETTINGS,
@@ -176,9 +201,8 @@ export function readSettings(
   const result = { ...base };
   for (const [key, raw] of Object.entries(input)) {
     const known = Object.hasOwn(validators, key);
-    if (!strict && known && Array.isArray(raw) && (key === 'profiles' || key === 'terms')) {
-      const value = key === 'profiles' ? storedProfiles(raw, repair) : storedTerms(raw, repair);
-      Object.assign(result, { [key]: value });
+    if (!strict && known && Array.isArray(raw) && Object.hasOwn(stored, key)) {
+      Object.assign(result, { [key]: stored[key as keyof typeof stored](raw, repair) });
       continue;
     }
     const valid = known && validators[key as keyof AppSettings](raw);

@@ -3,8 +3,15 @@ import { vocabulary, structurePrompt, lostNames, protectTranslation } from '../c
 import type { AppSettings } from '../../shared/types';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
-import { TRANSLATOR, type ReviewNote, type TranslationInfo } from '../../shared/types';
-import { translateSource } from './translation';
+import {
+  TRANSLATOR,
+  type ReviewNote,
+  type TranslationInfo,
+  type TranslatorId,
+} from '../../shared/types';
+import { holdSnippets, wholeSnippet } from '../cleanup/snippets';
+import { echoesHint, speechHint } from './hint';
+import { translateSource, translationChunks } from './translation';
 import { progressReporter } from './progress';
 import { availableParallelism } from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
@@ -17,7 +24,7 @@ import {
   type TextGenerationPipeline,
   type TranslationPipeline,
 } from '@huggingface/transformers';
-import { getModelSpec, isWhisperModel } from '../../shared/models';
+import { getModelSpec, isTranslator, isWhisperModel, needsTranslator } from '../../shared/models';
 import type {
   WritingStyle,
   CleanupLlmModelId,
@@ -45,14 +52,21 @@ interface WorkerInitData {
 
 type EditorOptions = Pick<
   AppSettings,
-  'instructions' | 'structure' | 'editor' | 'editorModel' | 'technical' | 'terms'
->;
+  'instructions' | 'structure' | 'editor' | 'editorModel' | 'technical' | 'terms' | 'snippets'
+> & { translationModel?: TranslatorId; translationCacheDir?: string };
 type WorkerRequest =
   | { requestId: string; type: 'ping' }
   | { requestId: string; type: 'check-detector' }
   | { requestId: string; type: 'download-model'; modelId: ModelId }
   | { requestId: string; type: 'load-model'; modelId: ModelId; modelCacheDir?: string }
   | { requestId: string; type: 'unload-model'; modelId: ModelId }
+  | (EditorOptions & {
+      requestId: string;
+      type: 'translate-ahead';
+      text: string;
+      selfCorrections: boolean;
+      cleanupTier: CleanupTier;
+    })
   | (EditorOptions & {
       requestId: string;
       type: 'transcribe-and-clean';
@@ -63,7 +77,6 @@ type WorkerRequest =
       mode: DictationMode;
       tone: WritingStyle['tone'];
       translation?: 'source';
-      translationCacheDir?: string;
       selfCorrections: boolean;
       sameLanguageSource: SpokenLanguage;
       cleanupTier: CleanupTier;
@@ -80,7 +93,6 @@ type WorkerRequest =
       mode: DictationMode;
       tone: WritingStyle['tone'];
       translation?: 'source';
-      translationCacheDir?: string;
       selfCorrections: boolean;
       spokenLanguage?: SpokenLanguage;
       cleanupTier: CleanupTier;
@@ -116,36 +128,113 @@ env.allowRemoteModels = false;
 let activeWhisperId: WhisperModelId | null = null;
 let activeWhisperCacheDir: string | null = null;
 let activeWhisperPipeline: AutomaticSpeechRecognitionPipeline | null = null;
+// How many tokens of the running request are the hint rather than speech.
+let hintTokens = 0;
 
 let activeLlmId: CleanupLlmModelId | null = null;
 let activeLlmCacheDir: string | null = null;
 let activeLlmPipeline: TextGenerationPipeline | null = null;
 
-let translator: TranslationPipeline | undefined;
 type ProgressCallback = ReturnType<typeof progressReporter>;
-async function loadTranslator(root: string, report?: ProgressCallback) {
-  if (translator && !report) return translator;
+/** One sentence in, English out. Names are spellings the translation must keep. */
+type Translate = (text: string, names?: string[]) => Promise<string>;
+let translator: { id: TranslatorId; run: Translate; dispose: () => Promise<unknown> } | undefined;
+// Sentences finished while the user is still talking are already here when the take ends.
+const translated = new Map<string, string>();
+
+async function disposeTranslator() {
+  translated.clear();
+  const previous = translator;
+  translator = undefined;
+  await previous?.dispose();
+}
+
+async function loadTranslator(id: TranslatorId, root: string, report?: ProgressCallback) {
+  if (translator?.id === id && !report) return translator;
+  const spec = getModelSpec(id);
   const previous = env.allowRemoteModels;
   env.allowRemoteModels = !!report;
+  const options = {
+    local_files_only: !report,
+    cache_dir: root,
+    revision: spec.revision ?? 'main',
+    device: 'cpu' as const,
+    dtype: spec.dtype as 'q8',
+    progress_callback: report,
+  };
+  const threads = (most: number) => ({
+    intraOpNumThreads: Math.min(most, availableParallelism()),
+    interOpNumThreads: 1,
+  });
   try {
-    await translator?.dispose();
-    translator = undefined;
-    const model = await pipeline('translation', TRANSLATOR, {
-      local_files_only: !report,
-      cache_dir: root,
-      device: 'cpu',
-      dtype: 'q8',
-      session_options: {
-        intraOpNumThreads: Math.min(4, availableParallelism()),
-        interOpNumThreads: 1,
-      },
-      progress_callback: report,
-    });
-    translator = model;
-    return model;
+    await disposeTranslator();
+    if (id === TRANSLATOR) {
+      const model: TextGenerationPipeline = await pipeline('text-generation', id, {
+        ...options,
+        session_options: threads(8),
+      });
+      translator = {
+        id,
+        dispose: () => model.dispose(),
+        run: async (text, names) => {
+          const glossary = names?.length
+            ? 'Reference the following translations:\n' +
+              names.map((name) => `${name} translates to ${name}`).join('\n') +
+              '\n\n'
+            : '';
+          const output = await model(
+            [
+              {
+                role: 'user',
+                content:
+                  glossary +
+                  'Translate the following text into English. Note that you must ONLY output the translated result without any additional explanation:\n\n' +
+                  text,
+              },
+            ],
+            { max_new_tokens: Math.min(512, 48 + text.length), do_sample: false },
+          );
+          const reply = (output as { generated_text: { content: string }[] }[])[0].generated_text;
+          return (reply.at(-1)?.content ?? '').replace(/\s+/gu, ' ').trim();
+        },
+      };
+    } else {
+      const model: TranslationPipeline = await pipeline('translation', id, {
+        ...options,
+        session_options: threads(4),
+      });
+      translator = {
+        id,
+        dispose: () => model.dispose(),
+        run: async (text) => {
+          const result = await model(text, { max_new_tokens: 300, do_sample: false });
+          return (result[0] as { translation_text: string }).translation_text;
+        },
+      };
+    }
+    return translator;
   } finally {
     env.allowRemoteModels = previous;
   }
+}
+
+async function remembered(model: NonNullable<typeof translator>, text: string, names?: string[]) {
+  if (names?.length) return model.run(text, names);
+  const known = translated.get(text);
+  if (known !== undefined) return known;
+  const output = await model.run(text);
+  if (translated.size >= 200) translated.clear();
+  translated.set(text, output);
+  return output;
+}
+
+// Quiet speech in a shared room: the detector judges loudness, Whisper itself does not.
+function lift(samples: Float32Array) {
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  if (peak >= 0.25 || peak < 0.004) return samples;
+  const gain = Math.min(12, 0.5 / peak);
+  return samples.map((sample) => sample * gain);
 }
 
 function clip(text: string, max = 400) {
@@ -206,6 +295,42 @@ async function disposeLlm(): Promise<void> {
   }
 }
 
+interface Decoder {
+  generate(options: unknown): Promise<{ slice(...ranges: unknown[]): unknown }>;
+}
+interface Tokens {
+  encode(text: string, options: { add_special_tokens: boolean }): number[];
+  convert_tokens_to_ids(tokens: string[]): number[];
+}
+
+// The decoder returns the hint together with the speech. Cut it off before it becomes text.
+function hideHint(asr: AutomaticSpeechRecognitionPipeline) {
+  const model = (asr as unknown as { model?: Decoder }).model;
+  if (!model?.generate) return;
+  const generate = model.generate.bind(model);
+  model.generate = async (options) => {
+    const output = await generate(options);
+    return hintTokens ? (output.slice(null, [hintTokens, null]) as typeof output) : output;
+  };
+}
+
+/** Whisper's own prompt format: the hint, then the usual language and task tokens. */
+function hintedStart(asr: AutomaticSpeechRecognitionPipeline, hint: string) {
+  const tokenizer = (asr as unknown as { tokenizer?: Tokens }).tokenizer;
+  if (!hint || !tokenizer?.convert_tokens_to_ids) return undefined;
+  // Whisper reads at most 224 tokens of prompt. The end matters most.
+  const prompt = tokenizer.encode(' ' + hint, { add_special_tokens: false }).slice(-220);
+  const special = tokenizer.convert_tokens_to_ids([
+    '<|startofprev|>',
+    '<|startoftranscript|>',
+    '<|tr|>',
+    '<|transcribe|>',
+    '<|notimestamps|>',
+  ]);
+  if (special.length !== 5 || special.some((id) => !Number.isInteger(id))) return undefined;
+  return { ids: [special[0], ...prompt, ...special.slice(1)], length: prompt.length + 1 };
+}
+
 async function ensureWhisperLoaded(
   modelId: WhisperModelId,
   allowDownload: boolean,
@@ -232,6 +357,7 @@ async function ensureWhisperLoaded(
         local_files_only: !allowDownload,
         cache_dir: targetCacheDir,
         dtype: spec.dtype as never,
+        revision: spec.revision ?? 'main',
         device: target,
         session_options: {
           ...(target === 'dml'
@@ -250,6 +376,7 @@ async function ensureWhisperLoaded(
       asr = await load('cpu');
       device = 'cpu';
     }
+    hideHint(asr);
     port.postMessage({ type: 'backend', name: device });
     activeWhisperPipeline = asr;
     activeWhisperId = modelId;
@@ -346,6 +473,24 @@ async function runLlmPolish(
   };
 }
 
+function turkishSource(
+  text: string,
+  options: Pick<AppSettings, 'selfCorrections' | 'cleanupTier' | 'terms' | 'technical'>,
+) {
+  const process = options.cleanupTier !== 'off';
+  return vocabulary(
+    process
+      ? deterministicSmartCleanup(text, {
+          targetLanguage: 'turkish',
+          selfCorrections: options.selfCorrections,
+        })
+      : text,
+    options.terms,
+    process && options.technical,
+    true,
+  );
+}
+
 async function handleRequest(msg: WorkerRequest): Promise<unknown> {
   switch (msg.type) {
     case 'check-detector': {
@@ -365,7 +510,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         () => port.postMessage({ type: 'download-activity' }),
       );
       try {
-        if (msg.modelId === TRANSLATOR) await loadTranslator(cacheDir, report);
+        if (isTranslator(msg.modelId)) await loadTranslator(msg.modelId, cacheDir, report);
         else if (isWhisperModel(msg.modelId)) {
           await ensureWhisperLoaded(msg.modelId, true, cacheDir, report);
         } else {
@@ -397,7 +542,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
 
     case 'load-model': {
       const targetDir = msg.modelCacheDir || cacheDir;
-      if (msg.modelId === TRANSLATOR) await loadTranslator(targetDir);
+      if (isTranslator(msg.modelId)) await loadTranslator(msg.modelId, targetDir);
       else if (isWhisperModel(msg.modelId)) {
         await ensureWhisperLoaded(msg.modelId, false, targetDir);
       } else {
@@ -407,10 +552,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     }
 
     case 'unload-model': {
-      if (msg.modelId === TRANSLATOR) {
-        await translator?.dispose();
-        translator = undefined;
-      }
+      if (translator?.id === msg.modelId) await disposeTranslator();
       if (activeWhisperId === msg.modelId) {
         await disposeWhisper();
       }
@@ -420,6 +562,15 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       return { unloaded: true };
     }
 
+    case 'translate-ahead': {
+      if (!msg.translationModel || !msg.translationCacheDir || msg.cleanupTier === 'off') return {};
+      const model = await loadTranslator(msg.translationModel, msg.translationCacheDir);
+      const source = turkishSource(holdSnippets(msg.text, msg.snippets ?? []).held, msg);
+      for (const line of source.split(/\n+/u))
+        for (const part of translationChunks(line)) await remembered(model, part);
+      return {};
+    }
+
     case 'test-cleanup':
     case 'transcribe-and-clean': {
       const startedAt = Date.now();
@@ -427,7 +578,10 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const notes: ReviewNote[] = [];
       const fromAudio = msg.type === 'transcribe-and-clean';
       const useSource =
-        msg.mode === 'tr-to-en' && msg.translation === 'source' && !!msg.translationCacheDir;
+        msg.mode === 'tr-to-en' &&
+        msg.translation === 'source' &&
+        !!msg.translationCacheDir &&
+        !!msg.translationModel;
       if (msg.translation === 'source' && !useSource) {
         if (!fromAudio) throw new Error('Missing translation model');
         info.directFallback = true;
@@ -440,7 +594,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         : new Float32Array(0);
       if (fromAudio && msg.voiceDetection && samples.length) {
         try {
-          samples = await detector.speech(samples);
+          samples = await detector.speech(lift(samples));
         } catch {
           /* Keep energy-gated PCM if Silero cannot initialize. */
         }
@@ -457,8 +611,25 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           task: msg.mode === 'tr-to-en' && !transcribeTurkish ? 'translate' : 'transcribe',
         };
         if (language !== 'auto') opts.language = language;
-        const run = async () => (await load())(samples, opts);
-        let output;
+        if (needsTranslator(msg.whisperModel) && opts.task === 'translate')
+          throw new Error('Missing translation model');
+        // An English hint pulls ordinary words towards software when Whisper translates, so only
+        // Turkish written as Turkish gets one.
+        let hint =
+          language === 'turkish' && opts.task === 'transcribe'
+            ? speechHint(msg.terms ?? [], msg.technical !== false)
+            : '';
+        const run = async () => {
+          const asr = await load();
+          const start = hintedStart(asr, hint);
+          hintTokens = start?.length ?? 0;
+          try {
+            return await asr(samples, start ? { ...opts, decoder_input_ids: start.ids } : opts);
+          } finally {
+            hintTokens = 0;
+          }
+        };
+        let output: Awaited<ReturnType<typeof run>>;
         try {
           output = await run();
         } catch (error) {
@@ -474,9 +645,13 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             throw again;
           }
         }
-        const raw = stripHallucinatedEdges(
-          ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim(),
-        );
+        const read = (result: typeof output) =>
+          ((Array.isArray(result) ? result[0] : result)?.text ?? '').trim();
+        if (hint && echoesHint(read(output), hint)) {
+          hint = '';
+          output = await run();
+        }
+        const raw = stripHallucinatedEdges(read(output));
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
       // Direct decoding cannot reuse a Turkish prefix: the caller decodes the whole take again.
@@ -485,29 +660,29 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         useSource || reusable
           ? [fromAudio ? msg.prefix : '', await recognize(useSource)].filter(Boolean).join(' ')
           : '';
-      let draft = rawWhisperText;
-      if (draft && useSource && msg.translationCacheDir) {
-        const source = vocabulary(
-          processText
-            ? deterministicSmartCleanup(draft, {
-                targetLanguage: 'turkish',
-                selfCorrections: msg.selfCorrections,
-              })
-            : draft,
-          msg.terms,
-          processText && msg.technical,
-        );
+      const snippets = msg.snippets ?? [];
+      const whole = wholeSnippet(rawWhisperText, snippets);
+      if (whole !== undefined)
+        return {
+          ...(fromAudio ? { empty: !whole.trim(), rawWhisperText } : { rawInput: msg.text }),
+          stage1Text: whole,
+          finalText: whole,
+          usedLlm: false,
+          durationMs: Date.now() - startedAt,
+        };
+      let { held: draft, release } = holdSnippets(rawWhisperText, snippets);
+      if (draft && useSource && msg.translationCacheDir && msg.translationModel) {
+        const source = turkishSource(draft, msg);
         try {
-          const model = await loadTranslator(msg.translationCacheDir);
+          const model = await loadTranslator(msg.translationModel, msg.translationCacheDir);
           draft = await translateSource(
             source,
             (part) =>
               protectTranslation(
                 part,
-                async (input) => {
-                  const result = await model(input, { max_new_tokens: 300, do_sample: false });
-                  const output = (result[0] as { translation_text: string }).translation_text;
-                  return processText ? vocabulary(output, [], msg.technical) : output;
+                async (input, names) => {
+                  const output = await remembered(model, input, names);
+                  return processText ? vocabulary(output, [], msg.technical, false) : output;
                 },
                 msg.terms,
               ),
@@ -521,13 +696,14 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
                 });
             },
           );
-          info.correctedSource = source;
+          info.correctedSource = release(source);
         } catch (error) {
           if (!fromAudio) throw error;
           // A missing or damaged optional model must never paste Turkish into an English prompt.
           info.directFallback = true;
           delete info.needsReview;
-          rawWhisperText = draft = reusable ? await recognize(false) : '';
+          rawWhisperText = reusable ? await recognize(false) : '';
+          ({ held: draft, release } = holdSnippets(rawWhisperText, snippets));
         }
       }
       // The Turkish source already applied the spoken commands and corrections.
@@ -542,6 +718,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         stage1Text,
         info.correctedSource ? [] : msg.terms,
         processText && msg.technical !== false,
+        targetLanguage === 'auto' ? undefined : targetLanguage === 'turkish',
       );
       if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms)) {
         info.needsReview = true;
@@ -584,8 +761,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       return {
         ...info,
         ...(fromAudio ? { empty: !finalText.trim(), rawWhisperText } : { rawInput: msg.text }),
-        stage1Text,
-        finalText,
+        stage1Text: release(stage1Text),
+        finalText: release(finalText),
         usedLlm,
         durationMs: Date.now() - startedAt,
       };
