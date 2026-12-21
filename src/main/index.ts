@@ -856,7 +856,7 @@ function registerIpcHandlers(): void {
       const wordCount = result.finalText.split(/\s+/).filter(Boolean).length;
       const action =
         pasteOutcome.method === 'studio-scratchpad'
-          ? t('Stüdyoya eklendi', 'Added to studio')
+          ? t('Stüdyoya eklendi', 'Added to Studio')
           : pasteOutcome.pasted
             ? t('Yapıştırıldı', 'Pasted')
             : t('Kopyalandı', 'Copied');

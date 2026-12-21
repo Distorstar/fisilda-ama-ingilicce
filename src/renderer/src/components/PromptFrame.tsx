@@ -11,11 +11,13 @@ export function PromptFrame({
   change,
   disabled,
   profile,
+  globalFrame = false,
 }: {
   value: Frame;
   change: (p: Partial<Frame>) => void;
   disabled: boolean;
   profile: boolean;
+  globalFrame?: boolean;
 }) {
   const t = useText();
   const fields = useRef<Partial<Record<keyof Frame, HTMLTextAreaElement | null>>>({});
@@ -73,6 +75,14 @@ export function PromptFrame({
         'promptSuffix',
         t('Her istemin sonuna ekle', 'Add after every prompt'),
         t('Örn. Please answer in Turkish.', 'e.g. Please answer in Turkish.'),
+      )}
+      {profile && globalFrame && !value.promptPrefix.trim() && !value.promptSuffix.trim() && (
+        <p>
+          {t(
+            'Bu profilin çerçevesi boş olduğu için genel çerçeve kullanılmaz.',
+            'This profile has an empty frame, so the global frame is not used.',
+          )}
+        </p>
       )}
       <div className="row">
         <button

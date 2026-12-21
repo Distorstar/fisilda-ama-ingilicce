@@ -148,6 +148,9 @@ function Editor({
   const conflict = profileConflict(settings.profiles, draft);
   const invalid = !!draft.program.trim() && !validProgram(draft.program.trim());
   const disabled = draft.cleanupTier === 'off';
+  const [expanded] = useState(
+    () => !!(draft.instructions.trim() || draft.promptPrefix.trim() || draft.promptSuffix.trim()),
+  );
   useEffect(() => {
     if (!remaining) return;
     let active = true;
@@ -388,7 +391,7 @@ function Editor({
         />
         {t('Bu profili geçmişe kaydetme', 'Exclude this profile from history')}
       </label>
-      <details className="profile-options">
+      <details className="profile-options" open={expanded}>
         <summary>
           {t(
             'İstem düzeni, talimatlar, çerçeve ve yapıştırma',
@@ -402,6 +405,7 @@ function Editor({
           disabled={locked}
           change={change}
           restore={settings.restoreClipboard}
+          globalFrame={!!(settings.promptPrefix.trim() || settings.promptSuffix.trim())}
         />
       </details>
       {draft.mode === 'tr-to-en' && !translatorReady && (

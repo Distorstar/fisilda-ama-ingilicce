@@ -13,6 +13,7 @@ export function OutputOptions({
   mac,
   profile = false,
   restore,
+  globalFrame = false,
 }: {
   value: ProfileSettings;
   change: (p: Partial<ProfileSettings>) => void;
@@ -20,6 +21,7 @@ export function OutputOptions({
   mac: boolean;
   profile?: boolean;
   restore: boolean;
+  globalFrame?: boolean;
 }) {
   const t = useText();
   const label = t('Yapay zekâ için düzenleme talimatları', 'AI editing instructions');
@@ -113,7 +115,13 @@ export function OutputOptions({
           )}
         </p>
       )}
-      <PromptFrame value={value} change={change} disabled={disabled} profile={profile} />
+      <PromptFrame
+        value={value}
+        change={change}
+        disabled={disabled}
+        profile={profile}
+        globalFrame={globalFrame}
+      />
     </div>
   );
 }

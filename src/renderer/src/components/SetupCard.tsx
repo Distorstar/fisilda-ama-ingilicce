@@ -57,7 +57,7 @@ export function SetupCard({ issues, caps, settings, open, refresh }: Props) {
           )
         : t(
             'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
-            'Global shortcut unavailable. You can still dictate in the studio.',
+            'Global shortcut unavailable. You can still dictate in Studio with the button.',
           ),
       <button className="btn" onClick={() => open('settings', 'shortcuts')}>
         {t('Kısayolu değiştir', 'Change shortcut')}

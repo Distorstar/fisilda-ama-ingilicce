@@ -240,6 +240,9 @@ export function App() {
   const visible = effectiveSettings(settings);
   const editWriting = (patch: Partial<AppSettings>) => update(writingPatch(settings, patch));
   const needsSetup = !!caps && setupIssues(caps, visible).length > 0;
+  const dot = (kind: 'warn' | 'live', label: string) => (
+    <i className={'dot ' + kind} role="img" aria-label={label} title={label} />
+  );
   if (!caps)
     return (
       <div className="loading" role="status">
@@ -277,14 +280,29 @@ export function App() {
                 <Icon name={tab} />
                 {labels[tab]}
                 {tab === 'history' && history.length > 0 && <small>{history.length}</small>}
-                {tab === 'models' && (!ready || downloading) && <i className="dot warn" />}
-                {tab === 'dictate' && busy && <i className="dot live" />}
-                {tab === 'profiles' && profileDraft && active !== 'profiles' && (
-                  <i className="dot warn" title={t('Kaydedilmemiş profil', 'Unsaved profile')} />
-                )}
-                {tab === 'dictate' && !busy && needsSetup && active !== 'dictate' && (
-                  <i className="dot warn" />
-                )}
+                {tab === 'models' &&
+                  (!ready || downloading) &&
+                  dot(
+                    'warn',
+                    downloading
+                      ? t('İndiriliyor', 'Downloading')
+                      : t('Model gerekli', 'Model required'),
+                  )}
+                {tab === 'dictate' &&
+                  busy &&
+                  dot(
+                    'live',
+                    listening ? t('Dinleniyor', 'Listening') : t('İşleniyor', 'Processing'),
+                  )}
+                {tab === 'profiles' &&
+                  profileDraft &&
+                  active !== 'profiles' &&
+                  dot('warn', t('Kaydedilmemiş profil', 'Unsaved profile'))}
+                {tab === 'dictate' &&
+                  !busy &&
+                  needsSetup &&
+                  active !== 'dictate' &&
+                  dot('warn', t('Kurulum eksik', 'Setup incomplete'))}
               </button>
             ))}
           </nav>

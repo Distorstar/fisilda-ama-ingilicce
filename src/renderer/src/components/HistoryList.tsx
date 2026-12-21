@@ -157,19 +157,6 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
             </select>
             <Copy text={joinTakes(shown)} label={t('Görünenleri kopyala', 'Copy shown')} />
           </div>
-          {addedCount > 0 && (
-            <p role="status" className="history-added">
-              {t(
-                `${addedCount} kayıt isteme eklendi.`,
-                addedCount === 1
-                  ? '1 entry added to the prompt.'
-                  : `${addedCount} entries added to the prompt.`,
-              )}
-              <button className="link" onClick={openStudio}>
-                {t('Stüdyoya git', 'Go to Studio')}
-              </button>
-            </p>
-          )}
           {!shown.length && (
             <p className="empty">{t('Eşleşen kayıt yok.', 'No matching dictations.')}</p>
           )}
@@ -227,6 +214,19 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
               ))}
             </Fragment>
           ))}
+          {addedCount > 0 && (
+            <p role="status" className="history-added">
+              {t(
+                `${addedCount} kayıt isteme eklendi.`,
+                addedCount === 1
+                  ? '1 entry added to the prompt.'
+                  : `${addedCount} entries added to the prompt.`,
+              )}
+              <button className="link" onClick={openStudio}>
+                {t('Stüdyoya git', 'Go to Studio')}
+              </button>
+            </p>
+          )}
         </>
       )}
     </>
