@@ -1,4 +1,23 @@
-# Sözyaz 0.6.0 · Denetim notları
+# Sözyaz 0.7.0 · Denetim notları
+
+21 Aralık 2026 · Başlangıç sürümü [0d340bc](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/0d340bc)
+
+| Alan | Değişiklik ve doğrulama |
+| --- | --- |
+| Terim kaybının nedeni | Whisper’a söz dağarcığı verilmiyordu ve önce Türkçe yolundaki OPUS-MT yazılım cümlelerini bozuyordu. “Next.js projesini Vercel’e deploy et.” doğru yazıya dökülse bile “Make the new world project a mess…” çıkıyordu. |
+| Tanıma | Türkçe yazıya dökmede Whisper’a geliştirici cümleleri ve kişisel sözlük ipucu olarak verilir. İpucu geri okunursa kayıt ipucusuz yeniden çözülür. Doğrudan İngilizce çeviride ipucu kullanılmaz: gerçek kayıtlarda “local authorities” ifadesini “local servers” yaptı. |
+| Ölçüm | Kurallar yazıldıktan sonra değiştirilmeyen 12 cümlede beklenen 45 terimin 41’i çıktı (%91, Whisper Medium + Hy-MT3). Large v3 Turbo ile 42. Doğrudan Whisper ile 36, ancak anlam birkaç cümlede tersine döndü. Ses sentetiktir (Piper, dfki). |
+| Olağan konuşma | FLEURS kümesinden 20 gerçek Türkçe kayıtta kelime hata oranı ipucuyla %10,3, ipucusuz %11,0. Sessizlik, beyaz gürültü ve uğultu boş sonuç verir. |
+| Terim sözlüğü | 172 terim, 700’den fazla yazım. 367.832 sözcüklük Türkçe sözlükle karşılaştırıldı; Türkçede anlamı olan yazımlar çıkarıldı. |
+| Uçtan uca | Paketlenmemiş Electron uygulamasının mikrofonuna 16 saniyelik üç cümle verildi. Üçü de doğru yazıldı. 4 çekirdekli sunucuda kayıt bittikten 7,6 saniye sonra hazırdı. |
+| Komut modu ve Enter | Kısayol boş gelir. Linux X11’de gerçek uygulama ve gerçek modellerle denendi: Chromium’da seçilen metin söylenen talimatla değiştirildi, “enter’a bas” metni yapıştırıp gönderdi. Düzenleyici olarak Ollama yerine sabit yanıt veren bir sunucu kullanıldı. Windows, macOS ve Wayland denenmedi. |
+| Boştaki çubuk | 72×34 piksellik ayrı bir pencere boyutudur, altındaki uygulamayı kapatmaz. Wayland’da kapalıdır. Yalnızca Linux’ta denendi. |
+| İndirme | Modeller ayrı bir süreçte iner. Hy-MT3 ve Turbo belirli bir sürüme sabitlenmiştir. |
+| Kapsam | Linux x64 üzerinde 1.039 test, tür denetimi, derleme, başsız açılış, yaşam döngüsü, arayüz yürüyüşü ve çevrimdışı denetim geçti. Üretim bağımlılıklarının `npm audit --omit=dev` denetiminde bilinen açık yok. GPU hızlandırması denenmedi. |
+
+[Figtree lisansı](docs/FIGTREE-LICENSE.txt) · [EB Garamond lisansı](docs/EB-GARAMOND-LICENSE.txt)
+
+## Sözyaz 0.6.0 · Önceki denetim
 
 21 Aralık 2026 · Başlangıç sürümü [3f0037b](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/3f0037bd48203bd7ea6e0014872ccf6c597cbfd9)
 

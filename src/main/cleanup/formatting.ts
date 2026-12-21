@@ -233,7 +233,7 @@ export function spokenList(text: string): string {
 }
 
 const PRESS_ENTER =
-  /[\s,.]*(?<![\p{L}\p{N}_])(?:press enter|hit enter|enter['’]?\s?a bas|entera bas)[.!]*\s*$/iu;
+  /[\s,.]*(?<![\p{L}\p{N}_])(?:(?:press|hit) enter|ent[eı]r['’]?\s?(?:y?[ae])? ba[szş])[.!]*\s*$/iu;
 
 /** A closing "press enter" sends the message instead of being typed. */
 export function pressEnter(text: string): { text: string; enter: boolean } {

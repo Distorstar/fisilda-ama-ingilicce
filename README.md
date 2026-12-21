@@ -1,81 +1,93 @@
 # Sözyaz
 
-**Türkçe konuşun, İngilizce bir istem hazırlayın.** Sözyaz, bilgisayarınızda çalışan bir dikte uygulamasıdır. Çeviri ve metin düzenleme sırasında sesiniz bir sunucuya gönderilmez.
+**Türkçe konuşun, İngilizcesi yazılsın.** Sözyaz imlecin olduğu her uygulamaya konuşarak yazmanızı sağlar. Yazılım terimlerini tanır, dolgu sözlerini atar, son söylediğinizi esas alır. Ses tanıma, çeviri ve düzenleme bilgisayarınızda çalışır; sesiniz bir sunucuya gönderilmez.
 
 [Ege Berk](https://github.com/Distorstar) · [Yayımlanan sürümler](https://github.com/Distorstar/fisilda-ama-ingilicce/releases) · [English](#english) · [Denetim notları](AUDIT.md)
 
-![Sözyaz stüdyosunda Türkçe ses kaydından oluşturulan İngilizce istem](docs/studio.png)
+![Sözyaz ana sayfası: gün serisi, kelime sayısı ve dikte geçmişi](docs/home.png)
 
-## İlk isteminiz
+## Başlarken
 
-1. Bir sohbet kutusuna veya metin alanına tıklayın. **Ctrl + Alt** tuşlarını basılı tutarak Türkçe konuşun. macOS’te **Control + Option** kullanın.
-2. Tuşları bırakın. Sözyaz konuşmanızı İngilizceye çevirir ve o anda odakta olan alana yapıştırmayı dener. İşlem tamamlanana kadar aynı alanda kalın. Sözyaz gönder tuşuna basmaz.
-3. Daha uzun bir istem için **Stüdyo** ekranındaki mikrofona tıklayın. Her yeni kayıt taslağa eklenir. İsterseniz her kayıt için ayrı paragraf açın. Metni gözden geçirin ve **Kopyala**’ya basın.
+1. İmleci bir sohbet kutusuna veya metin alanına koyun. **Ctrl + Alt** tuşlarını basılı tutup konuşun. macOS’te **Control + Option** kullanın.
+2. Tuşları bırakın. Metin odaktaki alana yapıştırılır. İşlem bitene kadar aynı alanda kalın.
+3. **Ana sayfa**’daki **İndir ve kullan** düğmesine basın. Hy-MT3 çeviri modeli bir kez iner (1,1 GB). İndirme sürerken dikte edebilirsiniz.
 
-Örneğin “Lütfen bu kodu incele ve hataları düzelt. Sonra yaptığın değişiklikleri kısaca açıkla.” ifadesi deneme kaydında “Please review this code and correct the errors. Then briefly explain the changes you made.” olarak çevrildi. Doğruluk konuşmaya, mikrofona ve modele bağlıdır. Özellikle sayıları, olumsuz ifadeleri, komutları ve dosya adlarını kontrol edin.
+Üçüncü adım isteğe bağlıdır ama teknik konuşmada farkı o yaratır. Model yokken Whisper duyduğunu doğrudan İngilizceye çevirir ve terimler sık sık kaybolur. Model varken Sözyaz önce Türkçenizi yazıya döker, terimleri düzeltir, sonra çevirir.
+
+| Söylenen | Doğrudan Whisper | Önce Türkçe · Hy-MT3 |
+| --- | --- | --- |
+| Redux store’unu kaldırıp context provider kullan. | Use the Redux store and use the context provider. | Remove the Redux store and use a context provider. |
+| CORS hatası alıyorum, header’ları kontrol et. | I take the core error, check the headers. | I’m getting a CORS error; check the headers. |
+| LLM cevabını stream et, token limitini aşma. | LLM answer is to exceed the limit of StreamEdToken. | Stream the LLM response, don’t exceed the token limit. |
+
+Örnekler sentetik bir Türkçe sesle alındı. Doğruluk konuşmaya ve mikrofona bağlıdır. Sayıları, olumsuz ifadeleri ve komutları kontrol edin. Ölçümler [denetim notlarında](AUDIT.md).
 
 | İşlem | Kullanım |
 | --- | --- |
-| Eller serbest dikte | Karma modda kısayola kısa basın. Bitirmek için yeniden basın. Kayıt başına üst sınır 5 dakikadır. |
-| Tek tuşla dikte | İsteğe bağlıdır. Ayarlar → Kısayollar bölümünde Sağ Ctrl düğmesini seçin. macOS’te Sağ ⌥ veya Sağ ⌘ seçilebilir. Tuşu tek başına basılı tutarak konuşun. |
+| Eller serbest dikte | Kısayola kısa basın veya ekranın altındaki çubuğa tıklayın. Bitirmek için yeniden basın. Kayıt başına üst sınır 5 dakikadır. |
+| Tek tuşla dikte | Ayarlar → Kısayollar bölümünde Sağ Ctrl düğmesini seçin. macOS’te Sağ ⌥ veya Sağ ⌘ seçilebilir. |
 | İptal | Esc veya göstergedeki × düğmesi. Tamamlanmış yapıştırmayı geri almaz. |
-| Çeviri veya aynı dil | Ctrl + Alt + M ya da stüdyodaki mod seçimi. Aynı dil modunda Türkçe, İngilizce veya otomatik algılama kullanılabilir. |
-| Arayüz dili | Sol alttaki TR ve EN düğmeleri yalnızca arayüz dilini değiştirir. |
-| Teknik terimler | Ayarlar → Yazım ve pano → Kişisel sözlük. Örneğin “super base” ifadesini “Supabase” olarak düzeltin. Önce Türkçe modunda düzeltmeler çeviriden önce uygulanır. |
-| Önceki metinler | Geçmiş sekmesi kayıtları günlere ayırır. Arayın, kopyalayın veya birkaç kaydı art arda isteme ekleyin. Kontrol edilecekler süzgeci incelemeye ayrılan çevirileri listeler. Arama ve süzgeç sekme değiştirince korunur. |
-| Kurulum durumu | Stüdyodaki Kurulum durumu kartı eksik macOS izinlerini, kullanılamayan kısayolları ve eksik yapıştırma aracını gösterir. Her sorunun yanında bir eylem düğmesi vardır. Konuşma modeli yoksa başlıkta Model gerekli yazar. |
-| Sekmeler | Ctrl veya Cmd ile birlikte 1–5 tuşlarını kullanın. |
+| Çeviri veya aynı dil | Ctrl + Alt + M ya da ana sayfadaki seçim. Aynı dil modunda Türkçe, İngilizce veya otomatik algılama kullanılabilir. |
+| Söylediğim hâli | Geçmişteki bir kaydın altında, düzenlenmeden önceki metin durur. |
+| Sekmeler | Ctrl veya Cmd ile birlikte 1–7 tuşları. |
 
-## Uygulamaya göre dikte
+## Sözlük ve kısa metinler
 
-1. **Stüdyo → Çeviri** bölümünden **Önce Türkçe · OPUS-MT** seçeneğini indirin. Yaklaşık 112 MB’lık bu model isteğe bağlıdır. Varsayılan doğrudan çeviride Whisper tek başına çalışır.
-2. **Profiller** bölümünde ChatGPT, Claude, VS Code, Cursor, Outlook veya Slack şablonunu seçin. Başka bir program için **Yeni profil → Uygulamayı algıla** düğmesine basın ve dört saniye içinde hedef pencereye geçin.
-3. Dikte dilini, üslubu, temizlemeyi, sözlü düzeltmeleri ve yapıştırma davranışını seçin. İsterseniz bu profilde geçmiş kaydını kapatın. **Profili kaydet** düğmesine basın. Kaydetmeden başka bir sekmeye geçerseniz taslak korunur ve **Profiller** sekmesinde bir uyarı noktası görünür.
-4. **Uygulamaya göre** seçiliyken kısayola bastığınız anda etkin uygulamanın ayarları kullanılır. Eşleşme yoksa veya stüdyoda kayıt yapıyorsanız genel ayarlar geçerlidir. Belirli bir profili her yerde kullanmak için stüdyodan veya sistem tepsisinden adıyla seçin. Bu durumda stüdyoda değiştirdiğiniz üslup ve mod seçili profile kaydedilir.
+![Sözlük sayfası](docs/dictionary.png)
 
-![ChatGPT masaüstü uygulaması için Türkçe konuşmadan İngilizce isteme geçiş ayarları](docs/profiles.png)
+**Sözlük**’e proje, müşteri ve ekip adlarını ekleyin. Whisper konuşmanızı dinlemeden önce bu adları okur ve doğru yazar. Bir ad yine de hep aynı biçimde yanlış çıkıyorsa **Belirli bir yanlışı düzelt** seçeneğini açıp o yazımı girin. 170’ten fazla yazılım terimi Türkçe okunuşlarıyla hazır gelir: “brenç”, “diploy et”, “next cey es”.
 
-**Önce Türkçe** modunda Whisper önce Türkçe metni çıkarır. Akıllı kurallar açıkken “Bu raporu üç değil beş maddede özetle” cümlesi çevrilmeden önce “Bu raporu beş maddede özetle” olur. “Butonu kırmızı yap, pardon mavi yap” da “Butonu mavi yap.” olur. “Pardon”, “yok yok” ve “daha doğrusu” yalnızca düzeltme önceki ifadeyi tekrar ettiğinde uygulanır. Aksi hâlde iki seçenek de metinde kalır. İngilizcedeki “actually no” veya “no wait” gibi sıradan ifadeler yalnızca noktalama ile ayrıldığında düzeltme sayılır.
+**Kısa metinler**’e imzanızı, adresinizi veya sık kullandığınız istemi kaydedin. Dikte ederken kısa adını söylemeniz yeter. Kayıtlı metin çevrilmez ve düzenlenmez.
 
-**AI istemi** üslubu doğrudan talimatlara öncelik verir. **Resmî**, **Samimi** ve **Doğal** seçenekleri de vardır. Kurallar tanıdık kalıpları düzenler. Qwen isteğe bağlıdır. Temizlemeyi kapatırsanız üslup ve düzeltme kuralları uygulanmaz.
+## Konuşarak biçimlendirme
 
-**Önce Türkçe** yolunda çeviri, Türkçe metinle karşılaştırılır. Sayı veya saat, olumsuzluk, ad veya terim ya da eksik bir adım gibi bir fark bulunursa metin yapıştırılmaz, stüdyoya eklenir. **Son dikte** bölümündeki **Kontrol edilecek yerler** listesi her nedeni, varsa ilgili Türkçe cümle ve çevirisiyle birlikte gösterir. Bu denetim kurallara dayanır ve her anlam kaymasını yakalamaz.
+| Söyleyin | Yazılır |
+| --- | --- |
+| “index nokta tsx”, “src slash app nokta ts” | index.tsx, src/app.ts |
+| “camel case user id”, “snake case created at” | userId, created_at |
+| “birincisi testleri yaz, ikincisi hatayı düzelt” | Numaralı liste |
+| “virgül”, “soru işareti”, “tırnak aç … tırnak kapat” | , ? "…" |
+| “yeni satır”, “yeni paragraf” | Satır ve paragraf |
+| “kırmızı yap, pardon mavi yap” | Mavi yap. |
+| “bunu sil, boşver” | (hiçbir şey) |
+| “son cümleyi sil”, “baştan başla” | Ayrı birer cümle olarak söylenince uygulanır |
 
-**Son dikte → Türkçeyi düzenle ve yeniden çevir** ile son Türkçe metni değiştirin. Çeviriyi kopyalayabilir veya stüdyodaki son kayıt hâlâ yerindeyse değiştirebilirsiniz. Geri alma yalnızca taslağı etkiler. Bu işlem daha önce başka bir uygulamaya yapıştırdığınız metni değiştirmez.
+İngilizce karşılıkları da çalışır. Bir işaretten söz ediyorsanız (“sondaki virgülü kaldır”) sözleriniz metinde kalır. **Ayarlar → Gizlilik ve sistem** altında **“Enter’a bas” deyince gönder** seçeneğini açarsanız mesajı konuşarak da gönderebilirsiniz.
 
-![Türkçe metni düzeltip tekrar kayıt yapmadan İngilizceye çevirme](docs/retranslate.png)
+## Üslup ve uygulamaya göre ayarlar
 
-## Konuşarak istem hazırlama
+![Üslup sayfası](docs/style.png)
 
-**Ayarlar → Kısayollar** bölümünde ham dikte, Türkçeden İngilizceye çeviri, yapılandırılmış İngilizce istem ve son dikteyi tekrar yapıştırma için ayrı tuşlar atayın. Başlatmak ve bitirmek için aynı kısayola birer kez basın. Bu dört kısayol başlangıçta boştur. Ham dikte, aynı dil ayarını kullanır ve sözlüğü atlar. Tekrar yapıştırma hedef uygulamanın yalnızca kopyalama tercihini korur. Gönderilen metni istem çerçevesiyle birlikte aynen tekrarlar. İncelemeye ayrılan bir sonucu göndermez.
+**Üslup** sayfasında tonu ve otomatik temizleme düzeyini seçin. **Yok** duyduğunu olduğu gibi yazar. **Hafif** kurallarla temizler. **Orta** ek olarak bir yapay zekâ düzenleyicisi kullanır.
 
-Aynı bölümde **Dikteyi başlat veya bitir** satırının altındaki **Sağ Ctrl** düğmesiyle tek tuşla dikte edebilirsiniz. macOS’te **Sağ ⌥** veya **Sağ ⌘** düğmesini seçin. Tuşu tek başına basılı tutarak konuşun ve bırakın. Karma modda kısa basış eller serbest dikteyi başlatır. Tuş başka bir tuşla birlikte basılırsa yok sayılır. Esc kaydı iptal eder. Windows ve Linux’ta Sağ Alt sunulmaz, çünkü Türkçe klavyede AltGr işlevi görür. Bu seçenek isteğe bağlıdır. Ctrl + Alt kısayolu gibi bu tuş da düşük seviyeli klavye kancası gerektirir ve Wayland’da çalışmayabilir.
+ChatGPT, Claude, VS Code, Cursor, Outlook veya Slack için bir şablon seçin ya da **Yeni profil → Uygulamayı algıla** ile başka bir program ekleyin. **Uygulamaya göre** seçiliyken kısayola bastığınız anda etkin uygulamanın ayarları kullanılır. Profil başına dil, ton, geçmiş, yapıştırma tuşu ve istem çerçevesi değişebilir. İstem çerçevesi her isteme sabit bir metin ekler, örneğin sona “Please answer in Turkish.”
 
-Düzeltmeler açıkken “Son cümleyi sil”, “Önceki cümleyi sil” ve “Baştan başla” komutlarını ayrı birer cümle olarak söyleyin. Komuttan önce “Tamam,” veya “Hayır,” gibi kısa bir ünlem gelebilir. “Hata olursa, baştan başla.” gibi cümlenin parçası olan bir komut metinde kalır. “Yeni paragraf” yeni bir metin bloğu açar. Bu komutlar yalnızca o anki kaydı düzenler. İngilizcede “Delete the last sentence”, “Remove the last sentence”, “Start over” ve “New paragraph” ifadelerini kullanabilirsiniz. Türkçe komutlar için **Önce Türkçe** yolunu öneririz. Doğrudan çeviride yalnızca İngilizce sonuç işlenebilir.
+Çeviri Türkçe metinle karşılaştırılır. Sayı, olumsuzluk, ad veya eksik bir adım farklıysa metin yapıştırılmaz, **Karalama**’ya eklenir ve neyi kontrol edeceğiniz gösterilir. Bu denetim kurallara dayanır ve her anlam kaymasını yakalamaz.
 
-**Profiller → İstem düzeni, talimatlar, çerçeve ve yapıştırma** bölümünde AI istemi üslubunda en az üç cümlelik tek paragraflı istemleri bölümlere ayırabilirsiniz. İlk cümle amaç olur. Kalan cümleler gereksinimlere ve kısıtlara ayrılır. Yeni AI istemi şablonlarında bu seçenek açıktır. “Kodu incele. Testleri çalıştır. Kodu değiştirme.” gibi bir istemi deneyin.
+## Komut modu
 
-Aynı bölümdeki **İstem çerçevesi** alanları her isteme sabit bir metin ekler. **Her istemin başına ekle** ve **Her istemin sonuna ekle** alanları en çok 500 karakter alır. Örneğin sona “Please answer in Turkish.” yazarak yanıtı Türkçe isteyebilirsiniz. Aynı satırı **“Please answer in Turkish.” satırını ekle** düğmesi de ekler. Çerçeve yalnızca kısayolla başlatılan dikte başka bir uygulamaya yapıştırılırken veya panoya kopyalanırken eklenir. Çeviriden ve temizlemeden geçmez. Stüdyo taslağına eklenmez ve ham dikte kısayolunda kullanılmaz. Genel çerçeve **Ayarlar → Yazım ve pano** altındadır. Profildeki çerçeve, boş olsa bile genel çerçevenin yerine geçer.
+**Ayarlar → Kısayollar → Komut modu** için bir kısayol atayın. Herhangi bir uygulamada metni seçin, kısayola basın ve ne yapılacağını söyleyin: “bunu kısalt”, “daha resmi yaz”, “İngilizceye çevir”. Seçili metin sonuçla değişir.
 
-![İstem, uygulamaya özel talimat ve yapıştırma seçenekleri](docs/prompt-settings.png)
+Komut modu ve **Orta** temizleme bir yapay zekâ düzenleyicisi gerektirir. **Modeller**’den Qwen indirin veya **Ayarlar → Yazım ve pano** altında Ollama ya da LM Studio’yu seçin. Küçük Qwen modelleri basit işler içindir; iyi sonuç için Ollama veya LM Studio’da daha büyük bir model çalıştırın. Bu sunuculara ses gönderilmez, yalnızca metin ve talimat yerel olarak iletilir.
 
-**Ayarlar → Yazım ve pano** altında Qwen, Ollama veya LM Studio’yu seçin. Stüdyoda ya da ilgili profilde temizlemeyi **Kurallar + seçili düzenleyici** olarak ayarlayın. Yalnızca kurallar açıkken ek talimatlar kullanılmaz. Ollama ve LM Studio için bilgisayarınızdaki sunucuyu başlatın, kurulu yerel modelin adını kaydedin ve Stüdyo’da önizlemeyi deneyin. Sözyaz bu sunuculara ses göndermez. Düzenleme metnini ve talimatlarını yerel sunucuya iletir. Sunucunun kayıt ve bulut ayarlarını kontrol edin. Yanıt alınamazsa veya korunan bir ayrıntı değişirse kuralların sonucu kullanılır.
+## Karalama
 
-**Ayarlar → Ses ve hız** altında mikrofonu açık tutma ve kayıt sesleri isteğe bağlıdır. Dinleme göstergesi ilk ses paketiyle etkinleşir. Silero konuşma algılama ve duraklamalarda yazıya çevirme başlangıçta açıktır. Sessiz konuşma atlanırsa algılamayı kapatmayı deneyin. Model beş dakika boşta kaldığında bellekten çıkar. Windows’ta DirectML, macOS’te Core ML ve desteklenen Linux sistemlerinde CUDA denenir. Desteklenmeyen işlemler CPU’da çalışabilir. **Gizlilik ve sistem** bölümünden arka planda başlatmayı ve kurulu uygulamanın oturum açılışında çalışmasını ayarlayın.
+![Karalama sayfasında kayıt](docs/scratchpad.png)
 
-![Ses ve hız ayarları](docs/audio-settings.png)
+Uzun bir istemi parça parça konuşmak için **Karalama**’yı açın. Her kayıt metnin sonuna eklenir. **Son dikte → Türkçeyi düzenle ve yeniden çevir** ile yeniden konuşmadan düzeltme yapabilirsiniz. Karalama uygulamadan çıkınca silinir.
 
 ## Gizlilik ve modeller
 
 - Açılışta ağ isteği yapılmaz. Chromium’un yazım denetimi sözlükleri indirilmez. İnternet yalnızca sizin başlattığınız model indirmeleri için kullanılır.
 - Program eşleştirmesi Windows’ta işlem adına, macOS’te uygulama kimliğine, X11’de ise xprop üzerinden WM_CLASS değerine dayanır. Pencere başlıkları ve adresler okunmaz. Aynı tarayıcıdaki sekmeler birbirinden ayırt edilmez. Wayland’da veya siteye özel kullanımda profili elle seçin.
-- Hedef değişikliği algılanırsa sonuç stüdyoya gider. Otomatik seçimde uygulamaya bağlı profiller varken hedef hiç algılanamazsa geçmişe de yazılmaz. Aynı uygulamadaki alan değişiklikleri algılanamayabilir. Hassas metinleri stüdyoda gözden geçirin.
-- Stüdyoda başlatılan dikte metni doğrudan taslağa gider. Taslak uygulamadan çıkınca silinir. Geçmişte tek tek dikteler tutulabilir.
+- Hedef değişikliği algılanırsa sonuç Karalama’ya gider. Otomatik seçimde uygulamaya bağlı profiller varken hedef hiç algılanamazsa geçmişe de yazılmaz. Aynı uygulamadaki alan değişiklikleri algılanamayabilir. Hassas metinleri Karalama’da gözden geçirin.
+- Gün serisi, kelime sayısı ve konuşma hızı stats.json dosyasında yalnızca sayı olarak tutulur. Metin veya uygulama adı içermez.
+- Komut modunda seçili metin pano üzerinden okunur ve önceki pano içeriği geri yüklenir.
 - Otomatik yapıştırmayı kapatırsanız başka uygulamalarda başlattığınız dikte yalnızca panoya kopyalanır. Pano yöneticileri ve hedef uygulama metni saklayabilir. **Önceki pano içeriğini geri yükle** seçeneği metni, biçimlendirmeyi ve görselleri geri yükler. Kopyalanmış dosyalar geri yüklenmeyebilir. Toplam 32 MiB’ı aşan pano içeriğinde yalnızca metin geri yüklenir.
-- Geçmiş varsayılan olarak açıktır. En fazla 200 metin yerel diskte şifrelenmeden saklanır. Kapatmak yeni kayıtları durdurur. Mevcut kayıtları silmek için **Geçmiş → Tümünü sil** seçeneğini kullanın. Ses dosyası oluşturulmaz. İstem çerçevesi eklenen dikteler, tekrar yapıştırılabilmeleri için gönderilen hâliyle de kaydedilir. Geçmiş ekranı çerçevesiz metni gösterir.
+- Geçmiş varsayılan olarak açıktır. En fazla 200 metin yerel diskte şifrelenmeden saklanır. Kapatmak yeni kayıtları durdurur. Mevcut kayıtları silmek için **Ana sayfa → Tümünü sil** seçeneğini kullanın. Ses dosyası oluşturulmaz. İstem çerçevesi eklenen dikteler, tekrar yapıştırılabilmeleri için gönderilen hâliyle de kaydedilir. Geçmiş ekranı çerçevesiz metni gösterir.
 - Ayar dosyası bozulursa Sözyaz varsayılan ayarlarla ve dikte geçmişi kapalı açılır. Dosyanın yalnızca bir bölümü okunamazsa o ayarlar atlanır veya sıfırlanır. İki durumda da özgün dosya settings.json.corrupt adıyla saklanır ve ekranın üstünde bir uyarı görünür. Bu dosyada profilleriniz ve sözlüğünüz bulunabilir.
 - Ayar dosyası şu anda okunamıyorsa varsayılan ayarlar yalnızca o oturumda kullanılır, dikte geçmişi kapalıdır ve değişiklikler kaydedilmez. Kayıtlı ayarlarınız silinmez. Sözyaz’ı yeniden başlatın. Sorun sürerse **Ayarlar** sekmesindeki **Varsayılana dön** düğmesi yeni bir ayar dosyası başlatır ve okunamayan dosyayı settings.json.corrupt adıyla saklar.
-- Kurulum paketleri Whisper Medium q8 modelini içerir. Daha küçük Whisper modelleri ve isteğe bağlı Qwen düzenleyicileri **Modeller** bölümünden indirilir. İndirme için internet gerekir. Model indirilirken kısayola basarsanız gösterge “Model indiriliyor. Bitince dikte edebilirsiniz.” iletisini gösterir. Whisper otomatik hızlandırmayı dener. Diğer gömülü modeller CPU kullanır.
+- Kurulum paketleri Whisper Medium q8 modelini içerir. Hy-MT3 çevirmeni (Apache 2.0, gönüllü bir ONNX dönüşümü; sürümü sabitlenmiştir), diğer Whisper modelleri ve Qwen düzenleyicileri **Modeller** bölümünden indirilir. Whisper otomatik hızlandırmayı dener. Diğer modeller CPU kullanır. OPUS-MT yalnızca daha önce indirildiyse listelenir.
 - Uygulama ilk açılışta Türkçe arayüzle ve Türkçe → İngilizce çeviriyle başlar. Fısılda’dan yükseltmelerde mevcut tercihler ve model klasörü korunur.
 
 ## Kurulum ve izinler
@@ -90,37 +102,21 @@ Aynı bölümdeki **İstem çerçevesi** alanları her isteme sabit bir metin ek
 
 ## English
 
-Sözyaz turns spoken Turkish into English prompts on your device. Choose **EN** in the lower left to switch the interface. **Ctrl + Alt + M** switches between translation and same-language dictation independently of the interface.
+Sözyaz types what you say, in any app. Speak Turkish and it writes English, or keep the same language. It knows developer terms, drops filler words and keeps your last correction. Recognition, translation and editing all run on your device. Choose **EN** in the lower left to switch the interface.
 
-Hold **Ctrl + Alt** (Control + Option on macOS) while speaking, then release to translate. Tap once to start hands-free and again to finish. Keep the target field focused until the text appears. Sözyaz does not press Enter. Disable **Paste into other apps** to copy only. Each take ends automatically after five minutes. To dictate with one key, choose **Right Ctrl** under **Settings → Shortcuts** (**Right ⌥** or **Right ⌘** on macOS).
+**Get going.** Put the cursor in a text field, hold **Ctrl + Alt** (Control + Option on macOS), speak, let go. Tap instead of holding for hands-free, or click the bar at the bottom of the screen. Then press **Download and use** on the Home page. The Hy-MT3 translation model (1.1 GB, once) is optional, but it is what makes technical speech work: Sözyaz writes down your Turkish first, fixes the terms, then translates. You can keep dictating while it downloads.
 
-For longer prompts, use the studio microphone. Combine takes into paragraphs, review the original Whisper output and copy the edited prompt. The draft is temporary. The optional local history keeps up to 200 transcripts in plain text and is on by default. Turn it off in Settings and clear existing entries in History. Audio is processed locally. Sözyaz makes no network requests at startup. Only the model downloads you start need internet access. If you press the shortcut while a model downloads, the indicator says so.
+- **Dictionary.** Add project and people names. Whisper reads them before it listens. More than 170 developer terms are built in, with the way Turkish speakers say them.
+- **Snippets.** Say a short name, get the saved text, untranslated.
+- **Spoken formatting.** “index dot tsx”, “camel case user id”, “first… second…”, “new line”, “question mark”, “at two, actually three”, “never mind”.
+- **Style.** Pick a tone and a cleanup level, for everything or per app. **None** writes exactly what it hears, **Light** uses rules, **Medium** adds an AI editor.
+- **Command mode.** Assign a shortcut under **Settings → Shortcuts**, select text anywhere and say “make this shorter”. Needs an AI editor: a downloaded Qwen model for simple edits, or a larger model in Ollama or LM Studio for good ones.
+- **Scratchpad.** Build a long prompt take by take. It is cleared when you quit.
+- **Send with “press enter”** is off by default, under **Settings → Privacy & system**.
 
-The **Setup status** card in Studio lists missing macOS permissions, unavailable shortcuts and a missing paste tool, each with an action button. Without a speech model, Studio shows **Model required**. History groups entries by day. Search and the filter stay set when you switch tabs. The **Needs review** filter lists translations held for review. You can add several entries to the prompt in one visit.
+A translation that changes a number, a negation or a name is held in Scratchpad for review instead of being pasted. The check is rule-based and cannot catch every change in meaning.
 
-If the settings file is damaged, Sözyaz starts with defaults and history off. If only part of it cannot be read, those settings are skipped or reset. Either way the original file is kept as settings.json.corrupt and a notice appears. That file may contain your profiles and glossary. If the file cannot be read right now, defaults apply for that session only, history is off and changes are not saved. Your saved settings are not deleted. Restart Sözyaz. If the problem persists, **Restore defaults** in Settings starts a new settings file and keeps the unreadable one as settings.json.corrupt.
-
-### Set up AI prompting
-
-1. In **Studio → Translation**, download **Turkish first · OPUS-MT** once (about 112 MB). The default direct route uses Whisper alone. Turkish first transcribes spoken Turkish, applies your corrections and translates each sentence locally.
-2. Open **Profiles** and save the **ChatGPT** template. Choose **AI prompt**, **Smart rules**, **Resolve corrections** and **Turkish first**. Try “Bana üç, pardon, beş farklı öneri ver.” In a synthetic speech test this produced “Give me five different suggestions.”
-3. Leave **By application** selected to match the desktop app when you start dictation. For other programs choose **Detect app** and switch to the target within four seconds. Pick a named profile in Studio or the tray to use it everywhere, including Studio itself. Select **Global settings** to bypass automatic matching. An unsaved profile draft is kept when you switch tabs, and **Profiles** shows a warning dot.
-
-Spoken corrections with “pardon”, “yok yok” or “daha doğrusu” apply only when the repair repeats the earlier phrase. “Butonu kırmızı yap, pardon mavi yap” becomes “Butonu mavi yap.” Otherwise both versions stay in the text. Ordinary phrases such as “actually no” or “no wait” count as corrections only when punctuation sets them off.
-
-Matching uses the Windows executable name, macOS bundle ID or X11 window class via xprop. A browser profile applies to all tabs. Use manual selection on Wayland and for specific websites. If the detected target changes, or the Turkish-first translation check finds a difference, the text goes to Studio instead of being pasted. **Last dictation → What to check** names each reason, such as a number or time, a negation, a name or a missing step, with the Turkish sentence and its English translation where available. The check is rule-based and cannot catch every change in meaning. Keep the same field focused because an app identity cannot distinguish individual fields.
-
-**Last dictation → Edit Turkish and translate again** lets you correct the Turkish transcript and preview an English revision without recording again. Copy it or replace the last intact Studio take. This leaves earlier pastes and history untouched. The source editor accepts up to 4,000 characters. Tone and spoken correction rules require cleanup to be enabled. A profile can opt out of history even when global history is on.
-
-### Faster daily use
-
-- In **Settings → Shortcuts**, assign the four optional actions. Press once to start and again to finish. Raw dictation skips editing and glossary rules. Translation uses natural tone. Structured English prompt turns corrections and section headings on for that take. Paste last dictation respects the current destination’s copy-only preference, repeats exactly what was sent, including the prompt frame, and holds flagged translations for review.
-- Under **Settings → Shortcuts**, choose **Right Ctrl** below **Start or finish dictation** (**Right ⌥** or **Right ⌘** on macOS). Hold the key on its own while speaking. A short tap starts hands-free dictation in Hybrid mode. The key is ignored when pressed together with another key, and Esc cancels. Right Alt is not offered on Windows and Linux because it acts as AltGr on Turkish keyboards. Using it is optional. Like Ctrl + Alt, it needs the low-level keyboard hook and may not work on Wayland.
-- With corrections enabled, dictate “Son cümleyi sil”, “Önceki cümleyi sil”, “Baştan başla” or “Yeni paragraf”. The English equivalents are “Delete the last sentence”, “Remove the last sentence”, “Start over” and “New paragraph”. Speak the delete and start-over commands as separate sentences. A short interjection such as “Tamam,” or “Okay,” may come first. A command inside a sentence, such as “If it fails, start over.”, stays as text. Commands apply only to the current take. Use **Turkish first** for source-language edits, glossary matching and checks for changed quantities, dropped instructions and lost names. These checks cannot catch every change in meaning.
-- Under **Profiles → Prompt structure, instructions, frame and paste keys**, choose standard paste, Ctrl/Cmd + Shift + V or Shift + Insert on supported platforms. Enable clipboard restoration under **Privacy & system** before changing the delay. Text, formatting and images are restored. Copied files may not be. Above 32 MiB in total, only the text is restored. Structured AI prompts use the first sentence as the objective, then group remaining sentences as requirements and constraints. Short prompts and existing paragraphs keep their layout.
-- **Prompt frame** adds fixed text to every prompt: **Add before every prompt** and **Add after every prompt**, up to 500 characters each. For example, **Add “Please answer in Turkish.”** asks for a reply in Turkish. The frame is added only when a shortcut dictation is pasted into another app or copied to the clipboard. It skips translation and cleanup, the Studio draft and the raw dictation shortcut. Set the global frame under **Settings → Writing & paste**. A profile’s frame replaces it, even when empty. History also stores the framed text as sent, so it can be pasted again. The History view shows it without the frame.
-- Under **Writing & paste**, select Qwen, Ollama or LM Studio. Enable **Rules + your editor** in Studio or a profile to apply custom instructions. Run the chosen server and save a locally installed model ID. Only the draft and editing instructions are sent over loopback. Check your server’s logging and cloud settings. The app keeps the rule-based version when the editor fails or changes a protected detail.
-- **Audio & speed** offers optional microphone standby and start/stop cues. Standby keeps the OS microphone active without storing idle audio. Speech detection and transcription at pauses are enabled by default. The app tries DirectML on Windows, Core ML on macOS or CUDA on supported Linux hosts, with CPU fallback. Models unload after five idle minutes by default. **Privacy & system** includes background launch and launch at login for packaged builds.
+History keeps up to 200 transcripts in plain text on your disk and is on by default. Usage counts are stored as numbers only. Sözyaz makes no network requests at startup; only downloads you start need the internet. If the settings file is damaged, the app starts with defaults and history off, and keeps the original as settings.json.corrupt.
 
 ## Geliştirme / Development
 

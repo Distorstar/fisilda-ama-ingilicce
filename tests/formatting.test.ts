@@ -89,6 +89,10 @@ it('sends the message only when the take ends with press enter', () => {
     enter: true,
   });
   expect(pressEnter('Geliyorum enter’a bas')).toEqual({ text: 'Geliyorum.', enter: true });
+  expect(pressEnter('Testler geçti, entera baz.')).toEqual({
+    text: 'Testler geçti.',
+    enter: true,
+  });
   expect(pressEnter('Press enter to continue.')).toEqual({
     text: 'Press enter to continue.',
     enter: false,
