@@ -3,6 +3,8 @@ import { Profiles } from './Profiles';
 import { effectiveSettings, writingPatch } from '../../../shared/profiles';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { setupIssues } from '../../../shared/setup';
+import { tabShortcutIndex } from '../../../shared/tabs';
 import { appendTake, textFor } from '../../../shared/text';
 import {
   DEFAULT_SETTINGS,
@@ -32,6 +34,8 @@ export function App() {
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [caps, setCaps] = useState<SystemCapabilities | null>(null);
+  const platform = useRef<NodeJS.Platform>('linux');
+  const focusedAt = useRef(0);
   const [phase, setPhase] = useState<HudPayload['phase']>('idle');
   const [startedAt, setStartedAt] = useState(0);
   const [draft, setDraft] = useState('');
@@ -75,20 +79,26 @@ export function App() {
       );
     };
     const onKey = (event: KeyboardEvent) => {
-      if (
-        (event.ctrlKey || event.metaKey || event.altKey) &&
-        !event.shiftKey &&
-        !(event.ctrlKey && event.altKey)
-      ) {
-        const tab = tabs[Number(event.code.replace('Digit', '')) - 1];
-        if (tab) {
-          event.preventDefault();
-          setActive(tab);
-        }
+      if (event.isComposing) return;
+      const { code, ctrlKey, metaKey, altKey, shiftKey } = event;
+      const altGraph = event.getModifierState('AltGraph');
+      const index = tabShortcutIndex(
+        { code, ctrlKey, metaKey, altKey, shiftKey, altGraph },
+        platform.current,
+      );
+      if (index !== null) {
+        event.preventDefault();
+        setActive(tabs[index]);
       }
+    };
+    const onFocus = () => {
+      if (Date.now() - focusedAt.current < 2000) return;
+      focusedAt.current = Date.now();
+      void refresh();
     };
     window.addEventListener('unhandledrejection', onError);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('focus', onFocus);
     void Promise.all([api.getSettings(), api.getModels(), api.getHistory(), api.getCapabilities()])
       .then(([s, m, h, c]) => {
         if (live) {
@@ -158,9 +168,13 @@ export function App() {
       live = false;
       unsubs.forEach((fn) => fn());
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('focus', onFocus);
       window.removeEventListener('unhandledrejection', onError);
     };
   }, [refresh]);
+  useEffect(() => {
+    if (caps) platform.current = caps.platform;
+  }, [caps]);
   useEffect(() => {
     document.documentElement.lang = settings.uiLanguage;
     document.title = 'Sözyaz · ' + labels[active];
@@ -206,6 +220,7 @@ export function App() {
   const translatorReady = models.some((m) => m.kind === 'translation' && m.downloaded);
   const visible = effectiveSettings(settings);
   const editWriting = (patch: Partial<AppSettings>) => update(writingPatch(settings, patch));
+  const needsSetup = !!caps && setupIssues(caps, visible).length > 0;
   if (!caps)
     return (
       <div className="loading" role="status">
@@ -245,6 +260,9 @@ export function App() {
                 {tab === 'history' && history.length > 0 && <small>{history.length}</small>}
                 {tab === 'models' && (!ready || downloading) && <i className="dot warn" />}
                 {tab === 'dictate' && busy && <i className="dot live" />}
+                {tab === 'dictate' && !busy && needsSetup && active !== 'dictate' && (
+                  <i className="dot warn" />
+                )}
               </button>
             ))}
           </nav>
@@ -329,6 +347,7 @@ export function App() {
                 downloading={!!downloading}
                 open={setActive}
                 forget={() => setResult(null)}
+                refreshCaps={refresh}
               />
             )}
             {active === 'profiles' && (

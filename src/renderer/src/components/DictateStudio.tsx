@@ -1,6 +1,6 @@
 import { editorNames } from './OutputOptions';
 import { ProfilePicker, TonePicker } from './Profiles';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   AppTabId,
@@ -11,6 +11,9 @@ import type {
   SystemCapabilities,
 } from '../../../shared/types';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { setupIssues } from '../../../shared/setup';
+import { micAction } from '../../../shared/studio';
+import { SetupCard } from './SetupCard';
 import { Copy, Icon, useText } from './Ui';
 
 interface Props {
@@ -30,6 +33,7 @@ interface Props {
   update: (patch: Partial<AppSettings>) => Promise<void>;
   open: (tab: AppTabId) => void;
   forget: () => void;
+  refreshCaps: () => Promise<void>;
 }
 
 function Wave({ levels }: { levels: number[] | null }) {
@@ -260,6 +264,7 @@ export function DictateStudio({
   update,
   open,
   forget,
+  refreshCaps,
 }: Props) {
   const t = useText();
   const [levels, setLevels] = useState<number[] | null>(null);
@@ -268,6 +273,27 @@ export function DictateStudio({
   const listening = phase === 'listening';
   const processing = phase === 'processing';
   const busy = listening || processing;
+  const changedAt = useRef(0);
+  const mounted = useRef(false);
+  const coarse = listening ? 'l' : processing ? 'p' : 'i';
+  const micRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (mounted.current) changedAt.current = Date.now();
+    mounted.current = true;
+    if (coarse !== 'i') return;
+    // The disabled mic loses focus while processing; hand it back so Space can start the next take.
+    if (refocus.current && document.activeElement === document.body) micRef.current?.focus();
+    refocus.current = false;
+  }, [coarse]);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || !result || !draft.endsWith(result.finalText)) return;
+    el.scrollTop = el.scrollHeight;
+    el.scrollIntoView({ block: 'nearest' });
+  }, [result]);
+  const issues = setupIssues(caps, settings);
   useEffect(() => {
     if (listening) return window.sozyaz.onLevels(setLevels);
     setLevels(null);
@@ -285,19 +311,25 @@ export function DictateStudio({
   useEffect(() => {
     if (draft) setUndo('');
   }, [draft]);
-  const title = !ready
-    ? t('Modellere git', 'View models')
-    : listening
-      ? t('Bitir', 'Finish')
-      : processing
-        ? t('İptal et', 'Cancel')
+  const title = processing
+    ? t('İşleniyor…', 'Processing…')
+    : !ready
+      ? t('Modellere git', 'View models')
+      : listening
+        ? t('Bitir', 'Finish')
         : t('Dikteyi başlat', 'Start dictation');
-  const toggle = () =>
-    listening
-      ? window.sozyaz.stopDictation()
-      : processing
-        ? window.sozyaz.cancelDictation()
-        : window.sozyaz.startStudioDictation();
+  const press = () => {
+    const sinceChangeMs = Date.now() - changedAt.current;
+    switch (micAction({ ready, downloading, phase, sinceChangeMs })) {
+      case 'models':
+        return open('models');
+      case 'start':
+        return void window.sozyaz.startStudioDictation();
+      case 'finish':
+        refocus.current = document.activeElement === micRef.current;
+        return void window.sozyaz.stopDictation();
+    }
+  };
   const trigger =
     settings.triggerMode === 'toggle' || caps.hotkeyBackend === 'globalShortcut'
       ? t('Başlatmak ve bitirmek için basın.', 'Press to start and again to finish.')
@@ -319,16 +351,8 @@ export function DictateStudio({
           {ready ? model : t('Model gerekli', 'Model required')}
         </button>
       </header>
-      {caps.hotkeyWarning && (
-        <div className="banner">
-          {t(
-            'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
-            'Global shortcut unavailable. You can still dictate in the studio.',
-          )}
-          <button className="btn" onClick={() => open('settings')}>
-            {t('Ayarlar', 'Settings')}
-          </button>
-        </div>
+      {issues.length > 0 && (
+        <SetupCard {...{ issues, caps, settings, open }} refresh={refreshCaps} />
       )}
       <div className="tools profile-bar">
         <ProfilePicker {...{ settings, update, busy }} />
@@ -383,13 +407,18 @@ export function DictateStudio({
           <Wave levels={levels} />
           <button
             id="studio-dictate-btn"
+            ref={micRef}
             className="mic"
             aria-label={title}
             title={title}
-            disabled={!busy && downloading}
-            onClick={() => (ready ? void toggle() : open('models'))}
+            disabled={processing || (!busy && downloading)}
+            onClick={press}
           >
-            <Icon name={!ready ? 'download' : busy ? 'stop' : 'dictate'} />
+            {processing ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <Icon name={!ready ? 'download' : listening ? 'stop' : 'dictate'} />
+            )}
           </button>
           <Wave levels={levels} />
         </div>
@@ -452,6 +481,7 @@ export function DictateStudio({
         </div>
         <textarea
           id="scratchpad-editor"
+          ref={editorRef}
           value={draft}
           aria-label={t('İstem metni', 'Prompt text')}
           spellCheck={false}
