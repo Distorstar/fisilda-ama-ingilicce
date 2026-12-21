@@ -141,6 +141,6 @@ npm run offline-check
 npm audit --omit=dev
 ```
 
-`npm run smoke-test` derlenmiş uygulamayı başsız açar. Chromium’un sanal mikrofonuyla kayıt başlatma, bitirme, iptal ve mikrofon hatalarını, ardından arayüzde sekmeleri, ayarları, profil taslağını ve geçmişten eklemeyi sınar. `npm run offline-check` aynı testi yeni bir profille ve Chromium ağ günlüğüyle çalıştırır. 127.0.0.1, localhost ve ::1 dışındaki her istekte başarısız olur. İki komut da önce `npm run build` gerektirir. Linux başsız açılış testi yalnızca test sürecinde tarayıcı korumalı alanını devre dışı bırakır. Normal çalıştırmada bu seçenek kullanılmaz.
+`npm run smoke-test` derlenmiş uygulamayı başsız açar. Chromium’un sanal mikrofonuyla kayıt başlatma, bitirme, iptal ve mikrofon hatalarını, ardından arayüzde sekmeleri, ayarları, profil taslağını ve geçmişten eklemeyi sınar. `npm run offline-check` aynı testi yeni bir profille ve Chromium ağ günlüğüyle çalıştırır. 127.0.0.1, localhost ve ::1 dışındaki her istekte başarısız olur. İki komut da önce `npm run build` gerektirir. İki komutu CI çalıştırır. Linux sürüm derlemesi de paketlemeden önce çalıştırır. Linux başsız açılış testi yalnızca test sürecinde tarayıcı korumalı alanını devre dışı bırakır. Normal çalıştırmada bu seçenek kullanılmaz.
 
 Hedef işletim sisteminde `npm run package:win`, `npm run package:mac` veya `npm run package:linux` çalıştırın. Paketler `release/` dizinine yazılır. Yayımlama iş akışı paket sürümüyle eşleşen bir Git etiketi gerektirir.
