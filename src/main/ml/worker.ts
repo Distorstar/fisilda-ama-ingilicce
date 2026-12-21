@@ -302,7 +302,7 @@ async function runLlmPolish(
       messages[0],
       messages[messages.length - 1],
     ]);
-    const result = validateCleanedOutputWithMeta(reply, draftText);
+    const result = validateCleanedOutputWithMeta(reply, draftText, mode);
     return { text: result.text, usedLlm: result.accepted };
   }
   if (wordCount < 2 || draftText.length > 700) {
@@ -329,7 +329,7 @@ async function runLlmPolish(
     reply = generated;
   }
 
-  const validated = validateCleanedOutputWithMeta(reply, draftText);
+  const validated = validateCleanedOutputWithMeta(reply, draftText, mode);
   return {
     text: validated.text,
     usedLlm: validated.accepted,
