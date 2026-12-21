@@ -1,4 +1,5 @@
-import type { TriggerMode } from './types';
+import { textFor } from './text';
+import type { TriggerMode, UiLanguage } from './types';
 
 export type ModifierName = 'ctrl' | 'alt' | 'shift' | 'meta';
 
@@ -8,6 +9,7 @@ export interface ParsedAccelerator {
   keyName: string | null;
   keyCode: number | null;
   isModifierOnly: boolean;
+  soloKey?: true;
 }
 
 /**
@@ -111,6 +113,12 @@ const MODIFIER_KEY_NAMES = new Set([
   'MetaRight',
 ]);
 
+const SOLO_KEYS = {
+  CTRLRIGHT: ['CtrlRight', 'ctrl'],
+  ALTRIGHT: ['AltRight', 'alt'],
+  METARIGHT: ['MetaRight', 'meta'],
+} as const satisfies Record<string, readonly [keyof typeof KEY_CODES, ModifierName]>;
+
 const KEY_ALIASES: Record<string, keyof typeof KEY_CODES> = {
   SPACE: 'Space',
   SPACEBAR: 'Space',
@@ -179,6 +187,24 @@ const DISPLAY_KEY_NAMES: Record<string, string> = {
   PageDown: 'PgDn',
 };
 
+const ELECTRON_KEY_NAMES: Partial<Record<keyof typeof KEY_CODES, string>> = {
+  ArrowUp: 'Up',
+  ArrowDown: 'Down',
+  ArrowLeft: 'Left',
+  ArrowRight: 'Right',
+  Semicolon: ';',
+  Equal: '=',
+  Comma: ',',
+  Minus: '-',
+  Period: '.',
+  Slash: '/',
+  Backquote: '`',
+  BracketLeft: '[',
+  Backslash: '\\',
+  BracketRight: ']',
+  Quote: "'",
+};
+
 export function getModifierForKeycode(keycode: number): ModifierName | null {
   if (keycode === KEY_CODES.Ctrl || keycode === KEY_CODES.CtrlRight) return 'ctrl';
   if (keycode === KEY_CODES.Alt || keycode === KEY_CODES.AltRight) return 'alt';
@@ -222,6 +248,19 @@ export function parseAccelerator(
     .filter(Boolean);
 
   if (parts.length === 0) return null;
+
+  const soloName = parts.length === 1 ? parts[0].toUpperCase() : '';
+  if (soloName in SOLO_KEYS) {
+    const [keyName, modifier] = SOLO_KEYS[soloName as keyof typeof SOLO_KEYS];
+    return {
+      raw: accelerator,
+      modifiers: new Set<ModifierName>([modifier]),
+      keyName,
+      keyCode: KEY_CODES[keyName],
+      isModifierOnly: true,
+      soloKey: true,
+    };
+  }
 
   const modifiers = new Set<ModifierName>();
   let mainKey: keyof typeof KEY_CODES | null = null;
@@ -279,12 +318,41 @@ export function isModifierOnlyAccelerator(
   return Boolean(parseAccelerator(accelerator, platform)?.isModifierOnly);
 }
 
+export function toElectronAccelerator(
+  accelerator: string,
+  platform: NodeJS.Platform = 'linux',
+): string | null {
+  const parsed = parseAccelerator(accelerator, platform);
+  if (!parsed || parsed.isModifierOnly || !parsed.keyName) return null;
+  const parts: string[] = [];
+  if (parsed.modifiers.has('ctrl')) parts.push('Ctrl');
+  if (parsed.modifiers.has('alt')) parts.push('Alt');
+  if (parsed.modifiers.has('shift')) parts.push('Shift');
+  if (parsed.modifiers.has('meta')) parts.push('Super');
+  const keyName = parsed.keyName as keyof typeof KEY_CODES;
+  parts.push(ELECTRON_KEY_NAMES[keyName] ?? keyName);
+  return parts.join('+');
+}
+
 export function isElectronGlobalShortcutCompatible(
   accelerator: string,
   platform: NodeJS.Platform = 'linux',
 ): boolean {
+  return toElectronAccelerator(accelerator, platform) !== null;
+}
+
+export function extendsModifierChord(
+  accelerator: string,
+  chord: string,
+  platform: NodeJS.Platform = 'linux',
+): boolean {
+  const parsedChord = parseAccelerator(chord, platform);
   const parsed = parseAccelerator(accelerator, platform);
-  return Boolean(parsed && !parsed.isModifierOnly);
+  if (!parsedChord?.isModifierOnly || !parsed || parsed.isModifierOnly) return false;
+  for (const mod of parsedChord.modifiers) {
+    if (!parsed.modifiers.has(mod)) return false;
+  }
+  return true;
 }
 
 export function acceleratorsConflict(
@@ -307,13 +375,18 @@ export function acceleratorsConflict(
 export function formatAcceleratorForDisplay(
   accelerator: string,
   platform: NodeJS.Platform = 'linux',
+  language: UiLanguage = 'tr',
 ): string {
   if (!accelerator) return 'Yok';
+  const right = textFor(language)('Sağ', 'Right');
   return accelerator
     .split('+')
     .map((part) => {
       const trimmed = part.trim();
       const lower = trimmed.toLowerCase();
+      if (lower === 'ctrlright') return `${right} ${platform === 'darwin' ? '⌃' : 'Ctrl'}`;
+      if (lower === 'altright') return `${right} ⌥`;
+      if (lower === 'metaright') return `${right} ⌘`;
       if (lower === 'commandorcontrol' || lower === 'cmdorctrl') {
         return platform === 'darwin' ? '⌘' : 'Ctrl';
       }
@@ -341,6 +414,35 @@ export interface KeyEventInput {
   shiftKey: boolean;
   metaKey: boolean;
   timestampMs: number;
+  repeat?: boolean;
+}
+
+// quietMs is longer than any OS initial key-repeat delay, so a missed key-up heals on its own.
+export class RepeatGate {
+  private lastAt = Number.NEGATIVE_INFINITY;
+  private released = true;
+
+  constructor(
+    private readonly quietMs = 1100,
+    private readonly minGapMs = 80,
+  ) {}
+
+  public press(nowMs: number): boolean {
+    const fresh =
+      nowMs - this.lastAt > this.quietMs || (this.released && nowMs - this.lastAt > this.minGapMs);
+    this.lastAt = nowMs;
+    this.released = false;
+    return fresh;
+  }
+
+  public release(): void {
+    this.released = true;
+  }
+
+  public reset(): void {
+    this.lastAt = Number.NEGATIVE_INFINITY;
+    this.released = true;
+  }
 }
 
 export type HotkeyAction =
@@ -365,6 +467,8 @@ export class HotkeyStateMachine {
   private pendingModifierLockedStop = false;
   private lastWinLeftCtrlDownAtMs = -1000;
   private leftCtrlWasAlreadyHeld = false;
+  private soloDown = false;
+  private soloDownAtMs = 0;
 
   constructor(
     accelerator: string,
@@ -386,6 +490,7 @@ export class HotkeyStateMachine {
     this.platform = platform;
     this.target = parseAccelerator(accelerator, platform);
     this.triggerMode = triggerMode;
+    this.soloDown = false;
     this.forceIdle();
   }
 
@@ -410,9 +515,21 @@ export class HotkeyStateMachine {
     }
     this.pendingModifierToggleStart = false;
     this.pendingModifierLockedStop = false;
-    if (this.target?.isModifierOnly) {
+    if (this.target?.isModifierOnly && (!this.target.soloKey || this.soloDown)) {
       this.suppressedUntilModifiersClear = true;
     }
+  }
+
+  public handlePointerActivity(): HotkeyAction | null {
+    if (!this.target?.isModifierOnly) return null;
+    const holding = this.state === 'holding';
+    if (!holding && !this.pendingModifierToggleStart && !this.pendingModifierLockedStop) return null;
+    this.pendingModifierToggleStart = false;
+    this.pendingModifierLockedStop = false;
+    this.suppressedUntilModifiersClear = true;
+    if (!holding) return null;
+    this.state = 'idle';
+    return { type: 'cancel' };
   }
 
   /**
@@ -552,6 +669,10 @@ export class HotkeyStateMachine {
       return null;
     }
 
+    if (event.repeat) {
+      return null;
+    }
+
     // state === 'idle'
     if (this.triggerMode === 'toggle') {
       this.pendingModifierToggleStart = true;
@@ -575,6 +696,10 @@ export class HotkeyStateMachine {
       return null;
     }
 
+    return this.releaseModifierOnlyTarget(event);
+  }
+
+  private releaseModifierOnlyTarget(event: KeyEventInput): HotkeyAction | null {
     if (this.suppressedUntilModifiersClear) {
       this.suppressedUntilModifiersClear = false;
       this.pendingModifierToggleStart = false;
@@ -614,8 +739,63 @@ export class HotkeyStateMachine {
     return { type: 'stop' };
   }
 
+  private handleSoloKeyDown(event: KeyEventInput, target: ParsedAccelerator): HotkeyAction | null {
+    if (event.keycode === KEY_CODES.Escape && this.state !== 'idle') {
+      this.forceIdle();
+      if (this.soloDown) this.suppressedUntilModifiersClear = true;
+      return { type: 'cancel' };
+    }
+
+    if (event.keycode !== target.keyCode) {
+      this.pendingModifierToggleStart = false;
+      this.pendingModifierLockedStop = false;
+      if (this.soloDown) this.suppressedUntilModifiersClear = true;
+      if (this.state !== 'holding') return null;
+      this.state = 'idle';
+      return { type: 'cancel' };
+    }
+
+    // Measured from the latest key-down, so a long auto-repeat stream never looks like a new press
+    // and a missed key-up heals after a quiet second, as in RepeatGate.
+    const repeat = event.repeat || (this.soloDown && event.timestampMs - this.soloDownAtMs <= 1100);
+    this.soloDown = true;
+    this.soloDownAtMs = event.timestampMs;
+    if (repeat) return null;
+
+    const held = {
+      ctrl: event.ctrlKey,
+      alt: event.altKey,
+      shift: event.shiftKey,
+      meta: event.metaKey,
+    };
+    this.suppressedUntilModifiersClear = (Object.keys(held) as ModifierName[]).some(
+      (mod) => held[mod] && !target.modifiers.has(mod),
+    );
+    if (this.suppressedUntilModifiersClear) return null;
+
+    if (this.state === 'locked') {
+      this.pendingModifierLockedStop = true;
+      return null;
+    }
+    if (this.triggerMode === 'toggle') {
+      this.pendingModifierToggleStart = true;
+      return null;
+    }
+    this.state = 'holding';
+    this.pressedAtMs = event.timestampMs;
+    return { type: 'start', locked: false };
+  }
+
+  private handleSoloKeyUp(event: KeyEventInput, target: ParsedAccelerator): HotkeyAction | null {
+    if (event.keycode !== target.keyCode) return null;
+    this.soloDown = false;
+    return this.releaseModifierOnlyTarget(event);
+  }
+
   public handleKeyDown(event: KeyEventInput): HotkeyAction | null {
     if (!this.target) return null;
+
+    if (this.target.soloKey) return this.handleSoloKeyDown(event, this.target);
 
     if (this.target.isModifierOnly) {
       return this.handleModifierOnlyKeyDown(event);
@@ -627,6 +807,10 @@ export class HotkeyStateMachine {
     }
 
     if (!this.matchesStandardAccelerator(event)) {
+      return null;
+    }
+
+    if (event.repeat) {
       return null;
     }
 
@@ -671,6 +855,8 @@ export class HotkeyStateMachine {
 
   public handleKeyUp(event: KeyEventInput): HotkeyAction | null {
     if (!this.target) return null;
+
+    if (this.target.soloKey) return this.handleSoloKeyUp(event, this.target);
 
     if (this.target.isModifierOnly) {
       return this.handleModifierOnlyKeyUp(event);

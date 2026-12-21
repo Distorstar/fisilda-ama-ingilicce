@@ -1,5 +1,5 @@
 import { editorNames, OutputOptions } from './OutputOptions';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 import type {
   AppProfile,
   AppSettings,
@@ -17,6 +17,22 @@ import {
 import { Icon, useText } from './Ui';
 
 type Update = (patch: Partial<AppSettings>) => Promise<void>;
+
+export interface ProfileDraft {
+  base: AppProfile | null;
+  profile: AppProfile;
+}
+
+// Untouched fields follow changes made elsewhere while the draft was open, such as Studio
+// or the OPUS-MT download writing to the active profile.
+export function rebaseDraft(draft: ProfileDraft, stored?: AppProfile): ProfileDraft {
+  const { base, profile } = draft;
+  if (!base || !stored || stored === base) return draft;
+  const changed = Object.entries(profile).filter(
+    ([key, value]) => value !== base[key as keyof AppProfile],
+  );
+  return { base: stored, profile: { ...stored, ...Object.fromEntries(changed) } };
+}
 
 function tones(t: ReturnType<typeof textFor>) {
   return {
@@ -90,6 +106,8 @@ export function ProfilePicker({
 interface Props {
   settings: AppSettings;
   update: Update;
+  editing: ProfileDraft | null;
+  setEditing: Dispatch<SetStateAction<ProfileDraft | null>>;
   caps: SystemCapabilities;
   busy: boolean;
   translatorReady: boolean;
@@ -106,7 +124,8 @@ const presets: [string, string, string, Tone][] = [
 ];
 
 function Editor({
-  initial,
+  draft,
+  change,
   settings,
   update,
   busy,
@@ -114,19 +133,24 @@ function Editor({
   llmReady,
   caps,
   close,
-}: Props & { initial: AppProfile; close: () => void }) {
+}: Omit<Props, 'editing' | 'setEditing'> & {
+  draft: AppProfile;
+  change: (patch: Partial<AppProfile>) => void;
+  close: () => void;
+}) {
   const t = useText();
-  const [draft, setDraft] = useState(initial);
   const [remaining, setRemaining] = useState(0);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const exists = settings.profiles.some((p) => p.id === initial.id);
-  const change = (patch: Partial<AppProfile>) => setDraft((prev) => ({ ...prev, ...patch }));
+  const exists = settings.profiles.some((p) => p.id === draft.id);
   const locked = busy || saving || remaining > 0;
   const conflict = profileConflict(settings.profiles, draft);
   const invalid = !!draft.program.trim() && !validProgram(draft.program.trim());
   const disabled = draft.cleanupTier === 'off';
+  const [expanded] = useState(
+    () => !!(draft.instructions.trim() || draft.promptPrefix.trim() || draft.promptSuffix.trim()),
+  );
   useEffect(() => {
     if (!remaining) return;
     let active = true;
@@ -367,11 +391,11 @@ function Editor({
         />
         {t('Bu profili geçmişe kaydetme', 'Exclude this profile from history')}
       </label>
-      <details className="profile-options">
+      <details className="profile-options" open={expanded}>
         <summary>
           {t(
-            'İstem düzeni, talimatlar ve yapıştırma',
-            'Prompt structure, instructions and paste keys',
+            'İstem düzeni, talimatlar, çerçeve ve yapıştırma',
+            'Prompt structure, instructions, frame and paste keys',
           )}
         </summary>
         <OutputOptions
@@ -381,6 +405,7 @@ function Editor({
           disabled={locked}
           change={change}
           restore={settings.restoreClipboard}
+          globalFrame={!!(settings.promptPrefix.trim() || settings.promptSuffix.trim())}
         />
       </details>
       {draft.mode === 'tr-to-en' && !translatorReady && (
@@ -425,32 +450,42 @@ function Editor({
 }
 
 export function Profiles(props: Props) {
-  const { settings, caps, translatorReady, busy, update } = props;
-  const [editing, setEditing] = useState<AppProfile | null>(null);
+  const { settings, caps, translatorReady, busy, update, editing, setEditing } = props;
   const t = useText();
   const wayland = caps.displayServer === 'wayland';
   const create = (name = '', program = '', tone: Tone = 'natural') =>
     setEditing({
-      ...profileSettings(settings),
-      id: crypto.randomUUID(),
-      name,
-      program: wayland ? '' : program,
-      tone,
-      skipHistory: false,
-      ...(name
-        ? {
-            cleanupTier: 'rules-only',
-            structure: tone === 'prompt',
-            selfCorrections: true,
-            mode: 'tr-to-en',
-            translation: translatorReady ? 'source' : 'direct',
-          }
-        : {}),
+      base: null,
+      profile: {
+        ...profileSettings(settings),
+        id: crypto.randomUUID(),
+        name,
+        program: wayland ? '' : program,
+        tone,
+        skipHistory: false,
+        ...(name
+          ? {
+              cleanupTier: 'rules-only',
+              structure: tone === 'prompt',
+              selfCorrections: true,
+              mode: 'tr-to-en',
+              translation: translatorReady ? 'source' : 'direct',
+            }
+          : {}),
+      },
+    });
+  const stored = (id: string) => settings.profiles.find((p) => p.id === id);
+  const draft = editing && rebaseDraft(editing, stored(editing.profile.id)).profile;
+  const change = (patch: Partial<AppProfile>) =>
+    setEditing((prev) => {
+      if (!prev) return prev;
+      const next = rebaseDraft(prev, stored(prev.profile.id));
+      return { ...next, profile: { ...next.profile, ...patch } };
     });
   const full = settings.profiles.length >= 40;
   useEffect(() => {
     document.querySelector('main')?.scrollTo(0, 0);
-  }, [editing]);
+  }, [editing?.profile.id]);
   return (
     <>
       <header>
@@ -467,8 +502,8 @@ export function Profiles(props: Props) {
           {t('Wayland’da profili elle seçin.', 'On Wayland, choose a profile manually.')}
         </p>
       )}
-      {editing ? (
-        <Editor {...props} initial={editing} close={() => setEditing(null)} />
+      {draft ? (
+        <Editor {...props} draft={draft} change={change} close={() => setEditing(null)} />
       ) : (
         <>
           <div className="tools">
@@ -495,7 +530,11 @@ export function Profiles(props: Props) {
                       {p.autoPaste ? t('Yapıştır', 'Paste') : t('Kopyala', 'Copy')}
                     </p>
                   </div>
-                  <button className="btn" disabled={busy} onClick={() => setEditing(p)}>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() => setEditing({ base: p, profile: p })}
+                  >
                     {t('Düzenle', 'Edit')}
                   </button>
                 </div>

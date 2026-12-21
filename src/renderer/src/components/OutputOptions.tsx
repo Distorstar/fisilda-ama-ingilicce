@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { AppSettings, ProfileSettings } from '../../../shared/types';
+import { InstructionsField } from './InstructionsField';
 import { useText } from './Ui';
+import { PromptFrame } from './PromptFrame';
 
 export const editorNames = { qwen: 'Qwen', ollama: 'Ollama', lmstudio: 'LM Studio' };
 
@@ -11,6 +13,7 @@ export function OutputOptions({
   mac,
   profile = false,
   restore,
+  globalFrame = false,
 }: {
   value: ProfileSettings;
   change: (p: Partial<ProfileSettings>) => void;
@@ -18,8 +21,14 @@ export function OutputOptions({
   mac: boolean;
   profile?: boolean;
   restore: boolean;
+  globalFrame?: boolean;
 }) {
   const t = useText();
+  const label = t('Yapay zekâ için düzenleme talimatları', 'AI editing instructions');
+  const placeholder = t(
+    'Örn. Teknik terimleri koru. Kısa, doğrudan cümleler kullan.',
+    'Keep technical terms intact. Use short, direct sentences.',
+  );
   return (
     <div className="output-options">
       <label className="inline">
@@ -41,24 +50,26 @@ export function OutputOptions({
         )}
       </p>
       <label className="instructions">
-        {t('Yapay zekâ için düzenleme talimatları', 'AI editing instructions')}
-        <textarea
-          maxLength={1000}
-          disabled={disabled}
-          key={profile ? 'profile' : value.instructions}
-          defaultValue={value.instructions}
-          placeholder={t(
-            'Örn. Teknik terimleri koru. Kısa, doğrudan cümleler kullan.',
-            'Keep technical terms intact. Use short, direct sentences.',
-          )}
-          onChange={(e) => {
-            if (profile) change({ instructions: e.target.value });
-          }}
-          onBlur={(e) => {
-            if (!profile && e.target.value !== value.instructions)
-              change({ instructions: e.target.value });
-          }}
-        />
+        {profile ? (
+          <>
+            {label}
+            <textarea
+              maxLength={1000}
+              disabled={disabled}
+              defaultValue={value.instructions}
+              placeholder={placeholder}
+              onChange={(e) => change({ instructions: e.target.value })}
+            />
+          </>
+        ) : (
+          <InstructionsField
+            label={label}
+            value={value.instructions}
+            disabled={disabled}
+            placeholder={placeholder}
+            change={(instructions) => change({ instructions })}
+          />
+        )}
       </label>
       <p>
         {t(
@@ -104,6 +115,13 @@ export function OutputOptions({
           )}
         </p>
       )}
+      <PromptFrame
+        value={value}
+        change={change}
+        disabled={disabled}
+        profile={profile}
+        globalFrame={globalFrame}
+      />
     </div>
   );
 }

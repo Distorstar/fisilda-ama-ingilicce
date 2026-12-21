@@ -1,7 +1,12 @@
 import { EditorOptions, OutputOptions } from './OutputOptions';
 import { Icon, useText } from './Ui';
 import React, { useEffect, useRef, useState } from 'react';
-import { acceleratorsConflict, formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import {
+  acceleratorsConflict,
+  formatAcceleratorForDisplay,
+  parseAccelerator,
+} from '../../../shared/hotkeys';
+import { termKey } from '../../../shared/text';
 import {
   QUICK_KEYS,
   type QuickKey,
@@ -10,8 +15,11 @@ import {
 } from '../../../shared/types';
 
 type ShortcutKey = 'hotkey' | 'modeSwitchHotkey' | QuickKey;
+export type SettingsPanelId = 'audio' | 'shortcuts' | 'writing' | 'privacy';
 interface SettingsPanelProps {
   busy: boolean;
+  panel: SettingsPanelId;
+  onPanel: (panel: SettingsPanelId) => void;
   settings: AppSettings;
   capabilities: SystemCapabilities | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -103,10 +111,15 @@ function extractMainKeyToken(e: KeyboardEvent): string | null {
   return null;
 }
 
-const presets = ['Ctrl+Alt', 'Ctrl+Shift', 'Ctrl+Alt+Space', 'CommandOrControl+Shift+Space'];
+const presets = (platform: NodeJS.Platform) =>
+  platform === 'darwin'
+    ? ['Ctrl+Alt', 'AltRight', 'MetaRight', 'Ctrl+Alt+Space', 'CommandOrControl+Shift+Space']
+    : ['Ctrl+Alt', 'CtrlRight', 'Ctrl+Shift', 'Ctrl+Alt+Space', 'CommandOrControl+Shift+Space'];
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   busy,
+  panel,
+  onPanel,
   settings,
   capabilities,
   onUpdateSettings,
@@ -114,7 +127,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRefreshCapabilities,
 }) => {
   const t = useText();
-  const [panel, setPanel] = useState<'audio' | 'shortcuts' | 'writing' | 'privacy'>('audio');
+  useEffect(() => {
+    stopMicTest();
+    setCapturingTarget(null);
+  }, [panel]);
   const [heard, setHeard] = useState('');
   const [written, setWritten] = useState('');
   const [micError, setMicError] = useState(false);
@@ -336,7 +352,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             {capturing
               ? livePreviewChord || t('Tuşlara basın…', 'Press keys…')
               : settings[target]
-                ? formatAcceleratorForDisplay(settings[target], platform)
+                ? formatAcceleratorForDisplay(settings[target], platform, settings.uiLanguage)
                 : t('Atanmadı', 'Unassigned')}
           </kbd>
           {target !== 'hotkey' &&
@@ -404,7 +420,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     !!heard.trim() &&
     !!written.trim() &&
     settings.terms.length < 100 &&
-    !settings.terms.some((term) => term.heard.toLowerCase() === heard.trim().toLowerCase());
+    !settings.terms.some((term) => termKey(term.heard) === termKey(heard.trim()));
   return (
     <>
       <header>
@@ -447,7 +463,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             onClick={() => {
               stopMicTest();
               setCapturingTarget(null);
-              setPanel(id);
+              onPanel(id);
             }}
           >
             {label}
@@ -471,8 +487,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </p>
           )}
           {shortcut('hotkey', t('Dikteyi başlat veya bitir', 'Start or finish dictation'))}
+          {parseAccelerator(settings.hotkey, platform)?.soloKey && (
+            <p>
+              {t(
+                '{ad} tek başına kullanıldığında dikteyi başlatır. Başka bir tuşla birlikte basıldığında yok sayılır.',
+                '{name} starts dictation when used on its own. It is ignored when pressed together with another key.',
+              ).replace(
+                /\{(ad|name)\}/,
+                formatAcceleratorForDisplay(settings.hotkey, platform, settings.uiLanguage),
+              )}
+            </p>
+          )}
           <div className="row wrap">
-            {presets.map((acc) => (
+            {presets(platform).map((acc) => (
               <button
                 key={acc}
                 disabled={busy}
@@ -480,7 +507,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 aria-pressed={acceleratorsConflict(settings.hotkey, acc, platform)}
                 onClick={() => commitCapturedAccelerator('hotkey', acc)}
               >
-                {formatAcceleratorForDisplay(acc, platform)}
+                {formatAcceleratorForDisplay(acc, platform, settings.uiLanguage)}
               </button>
             ))}
           </div>
@@ -792,10 +819,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             )}
             {toggle(
               'restoreClipboard',
-              t('Önceki pano metnini geri yükle', 'Restore previous clipboard text'),
+              t('Önceki pano içeriğini geri yükle', 'Restore previous clipboard'),
               t(
-                'Yalnızca düz metni geri yükler. Görsel ve biçimlendirme kaybolabilir.',
-                'Restores plain text only. Images and formatting may be lost.',
+                'Metin, biçimlendirme ve görseller geri yüklenir. Kopyalanmış dosyalar geri yüklenmeyebilir.',
+                'Restores text, formatting and images. Copied files may not be restored.',
               ),
             )}
             {toggle(

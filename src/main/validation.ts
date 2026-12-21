@@ -5,9 +5,12 @@ import { MODEL_SPECS } from '../shared/models';
 import {
   DEFAULT_SETTINGS,
   QUICK_KEYS,
+  type AppProfile,
   type AppSettings,
   type HistoryEntry,
   type ModelId,
+  type ProfileSettings,
+  type Term,
 } from '../shared/types';
 
 export function check(condition: unknown): asserts condition {
@@ -28,7 +31,8 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
   return (
     !!parsed &&
     (parsed.isModifierOnly
-      ? allowChord
+      ? allowChord &&
+        (!parsed.soloKey || parsed.keyName === 'CtrlRight' || process.platform === 'darwin')
       : parsed.modifiers.size > 0 || /^F([1-9]|1[0-2])$/.test(parsed.keyName ?? ''))
   );
 }
@@ -36,6 +40,38 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
 const bool = (v: unknown) => typeof v === 'boolean';
 const profileId = (id: unknown) =>
   boundedText(id, 64) && /^[a-z0-9_-]+$/i.test(id) && id !== 'default' && id !== 'auto';
+const profileKeys = Object.keys(profileSettings(DEFAULT_SETTINGS)) as (keyof ProfileSettings)[];
+const plainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const profileIdentity = (p: Record<string, unknown>) =>
+  profileId(p.id) &&
+  boundedText(p.name, 40) &&
+  !!p.name.trim() &&
+  p.name === p.name.trim() &&
+  !/[\p{Cc}\p{Cf}]/u.test(p.name) &&
+  boundedText(p.program, 128) &&
+  (!p.program || validProgram(p.program));
+
+export function validProfile(p: unknown): p is AppProfile {
+  return (
+    plainObject(p) &&
+    profileIdentity(p) &&
+    bool(p.skipHistory) &&
+    Object.keys(p).length === profileKeys.length + 4 &&
+    profileKeys.every((key) => validators[key](p[key]))
+  );
+}
+
+export function validTerm(t: unknown): t is Term {
+  return (
+    plainObject(t) &&
+    boundedText(t.heard, 80) &&
+    boundedText(t.written, 160) &&
+    !!t.heard.trim() &&
+    !!t.written.trim()
+  );
+}
+
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   acceleration: (v) => v === 'auto' || v === 'cpu',
   idleMinutes: (v) => typeof v === 'number' && [0, 1, 5, 15, 30].includes(v),
@@ -46,32 +82,17 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   editor: (v) => v === 'qwen' || v === 'ollama' || v === 'lmstudio',
   editorModel: validLocalModel,
   instructions: (v) => boundedText(v, 1000),
+  promptPrefix: (v) => boundedText(v, 500),
+  promptSuffix: (v) => boundedText(v, 500),
   structure: bool,
   technical: bool,
   profileId: (v) => v === 'default' || v === 'auto' || profileId(v),
-  profiles: (v) => {
-    if (!Array.isArray(v) || v.length > 40 || new Set(v.map((p) => p?.id)).size !== v.length)
-      return false;
-    const keys = Object.keys(profileSettings(DEFAULT_SETTINGS)) as (keyof ReturnType<
-      typeof profileSettings
-    >)[];
-    return (
-      v.every(
-        (p) =>
-          p &&
-          profileId(p.id) &&
-          boundedText(p.name, 40) &&
-          p.name.trim() &&
-          p.name === p.name.trim() &&
-          !/[\p{Cc}\p{Cf}]/u.test(p.name) &&
-          boundedText(p.program, 128) &&
-          (!p.program || validProgram(p.program)) &&
-          bool(p.skipHistory) &&
-          Object.keys(p).length === keys.length + 4 &&
-          keys.every((key) => validators[key](p[key])),
-      ) && v.every((p) => !profileConflict(v, p))
-    );
-  },
+  profiles: (v) =>
+    Array.isArray(v) &&
+    v.length <= 40 &&
+    new Set(v.map((p) => p?.id)).size === v.length &&
+    v.every(validProfile) &&
+    v.every((p) => !profileConflict(v, p)),
   uiLanguage: (v) => v === 'tr' || v === 'en',
   translation: (v) => v === 'direct' || v === 'source',
   tone: (v) => v === 'natural' || v === 'prompt' || v === 'formal' || v === 'casual',
@@ -80,15 +101,7 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   terms: (v) =>
     Array.isArray(v) &&
     v.length <= 100 &&
-    v.every(
-      (term) =>
-        term &&
-        boundedText(term.heard, 80) &&
-        boundedText(term.written, 160) &&
-        term.heard.trim() &&
-        term.written.trim() &&
-        Object.keys(term).length === 2,
-    ),
+    v.every((term) => validTerm(term) && Object.keys(term).length === 2),
   mode: (v) => v === 'tr-to-en' || v === 'same-language',
   sameLanguageSource: (v) => v === 'turkish' || v === 'english' || v === 'auto',
   cleanupTier: (v) => v === 'rules-only' || v === 'rules-and-llm' || v === 'off',
@@ -111,35 +124,77 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   saveHistory: bool,
 };
 
+// Stored data is salvaged item by item; missing newer fields and unknown keys are
+// an ordinary upgrade, anything dropped or replaced is reported as a repair.
+function storedProfiles(raw: unknown[], repair: () => void): AppProfile[] {
+  const kept: AppProfile[] = [];
+  for (const p of raw) {
+    if (!plainObject(p) || !profileIdentity(p) || kept.length === 40) {
+      repair();
+      continue;
+    }
+    const settings = profileSettings(DEFAULT_SETTINGS) as unknown as Record<string, unknown>;
+    for (const key of profileKeys) {
+      if (!Object.hasOwn(p, key)) continue;
+      if (validators[key](p[key])) settings[key] = p[key];
+      else repair();
+    }
+    if (Object.hasOwn(p, 'skipHistory') && !bool(p.skipHistory)) repair();
+    const profile = {
+      ...(settings as unknown as ProfileSettings),
+      id: p.id as string,
+      name: p.name as string,
+      program: p.program as string,
+      skipHistory: bool(p.skipHistory) ? p.skipHistory : true,
+    };
+    if (kept.some((k) => k.id === profile.id) || profileConflict(kept, profile)) repair();
+    else kept.push(profile);
+  }
+  return kept;
+}
+
+function storedTerms(raw: unknown[], repair: () => void): Term[] {
+  const kept: Term[] = [];
+  for (const t of raw) {
+    if (validTerm(t) && kept.length < 100) kept.push({ heard: t.heard, written: t.written });
+    else repair();
+  }
+  return kept;
+}
+
 export function readSettings(
   input: unknown,
   base: AppSettings = DEFAULT_SETTINGS,
   strict = true,
+  out: { repaired?: boolean } = {},
 ): AppSettings {
   check(input && typeof input === 'object' && !Array.isArray(input));
+  const repair = () => {
+    check(!strict);
+    out.repaired = true;
+  };
   const result = { ...base };
   for (const [key, raw] of Object.entries(input)) {
-    // Migrate stored profiles only. Live IPC must supply a complete, valid profile.
-    const value =
-      !strict && key === 'profiles' && Array.isArray(raw)
-        ? raw.map((p) => ({
-            instructions: '',
-            structure: false,
-            pasteMethod: 'default',
-            restoreDelay: 350,
-            ...p,
-          }))
-        : raw;
-    const valid = Object.hasOwn(validators, key) && validators[key as keyof AppSettings](value);
+    const known = Object.hasOwn(validators, key);
+    if (!strict && known && Array.isArray(raw) && (key === 'profiles' || key === 'terms')) {
+      const value = key === 'profiles' ? storedProfiles(raw, repair) : storedTerms(raw, repair);
+      Object.assign(result, { [key]: value });
+      continue;
+    }
+    const valid = known && validators[key as keyof AppSettings](raw);
     if (strict) check(valid);
-    if (valid) Object.assign(result, { [key]: value });
+    if (valid) Object.assign(result, { [key]: raw });
+    else if (known) {
+      repair();
+      if (key === 'saveHistory') result.saveHistory = false;
+    }
   }
   if (profileId(result.profileId) && !result.profiles.some((p) => p.id === result.profileId)) {
-    check(!strict);
+    repair();
     result.profileId = 'auto';
   }
   if (acceleratorsConflict(result.hotkey, result.modeSwitchHotkey, process.platform)) {
-    check(!strict);
+    repair();
     result.hotkey = DEFAULT_SETTINGS.hotkey;
     result.modeSwitchHotkey = DEFAULT_SETTINGS.modeSwitchHotkey;
   }
@@ -147,7 +202,7 @@ export function readSettings(
   for (const key of QUICK_KEYS) {
     if (!result[key]) continue;
     if (assigned.some((a) => acceleratorsConflict(result[key], a, process.platform))) {
-      check(!strict);
+      repair();
       result[key] = '';
     } else assigned.push(result[key]);
   }

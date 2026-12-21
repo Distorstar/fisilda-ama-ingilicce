@@ -64,51 +64,70 @@ export function isAudioSilent(samples: Float32Array, sampleRate = WHISPER_SAMPLE
   return stats.rms < 0.0035 || stats.peak < 0.015;
 }
 
+// Patterns are written with a plain i: İ, I and ı are folded before matching.
 const ALWAYS_HALLUCINATION_PATTERNS: RegExp[] = [
-  /^[\s.,!?…\-–—'"`~*]+$/,
-  /^thank you for watching[.!]?$/i,
-  /^thanks for watching[.!]?$/i,
-  /^please subscribe[.!]?$/i,
-  /^subtitles by\b/i,
-  /^captioned by\b/i,
-  /^transcribed by\b/i,
-  /^altyazı\s*m\.?\s*k\.?[.!]?$/i,
-  /^altyazı\b.*$/i,
-  /^izlediğiniz için teşekkürler[.!]?$/i,
-  /^izlediğiniz için teşekkür ederim[.!]?$/i,
-  /^abone olmayı unutmayın[.!]?$/i,
-  /^amara\.org$/i,
-  /^mbc\b.*$/i,
-  /^www\.[^\s]+$/i,
+  /^[\s.,!?…\-–—'"`~*]+$/u,
+  /^thank(?:s| you)(?: so much| very much)? for watching[.!]?$/,
+  /^please subscribe[.!]?$/,
+  /^(?:subtitles|captions|captioned|transcribed|transcription|translated) by(?: [\p{L}\p{N}.'’-]+){1,5}[.!]?$/u,
+  /^(?:çeviri ve )?altyazi(?:lar)?\s*[:\-–]?\s*m\.?\s*k\.?(?:\s+tarafindan.*)?[.!]?$/,
+  /^izlediğiniz için (?:çok )?teşekkür(?:ler| ederim| ederiz)[.!]?$/,
+  /^(?:bir )?sonraki videoda görüş(?:mek üzere|ürüz)[.!]?$/,
+  /^(?=.{0,80}$).*abone olmayi.*unutmayin[.!]?$/,
+  /^(?:i'?ll )?see you (?:in the )?next (?:video|time)[.!]?$/,
+  /^amara\.org$/,
+  /^mbc\s.*\p{Script=Hangul}/u,
 ];
 
 const LOW_ENERGY_HALLUCINATION_PATTERNS: RegExp[] = [
-  /^thank you[.!]?$/i,
-  /^thanks[.!]?$/i,
-  /^you$/i,
-  /^the$/i,
-  /^bye[.!]?$/i,
-  /^teşekkürler[.!]?$/i,
-  /^teşekkür ederim[.!]?$/i,
+  /^thank you[.!]?$/,
+  /^thanks[.!]?$/,
+  /^you$/,
+  /^the$/,
+  /^bye[.!]?$/,
+  /^teşekkürler[.!]?$/,
+  /^teşekkür ederim[.!]?$/,
+  /^bye[- ]bye[.!]?$/,
+  /^thank you very much[.!]?$/,
+  /^www\.[^\s]+$/,
 ];
 
+const normalize = (text: string) =>
+  text.trim().replace(/[İI]/g, 'i').replace(/ı/g, 'i').toLowerCase();
+// Whole-text non-speech tags such as '[Müzik]' or '♪ ... ♪'. Removing closed tags
+// keeps this linear; a single nested pattern backtracks exponentially on lyrics.
+const closedTags = /\[[^\[\]]{0,40}\]|\([^()]{0,40}\)|\*[^*]{1,40}\*|♪[^♪]{1,40}♪/gu;
+const isOnlyTags = (norm: string) =>
+  /^[\[(*♪]/u.test(norm) && !/[^\s*♪]/u.test(norm.replace(closedTags, ''));
+const isAlwaysHallucination = (norm: string) =>
+  ALWAYS_HALLUCINATION_PATTERNS.some((pattern) => pattern.test(norm)) || isOnlyTags(norm);
+
 export function isKnownWhisperSilenceHallucination(text: string, lowEnergy: boolean): boolean {
-  const normalized = text.trim().toLocaleLowerCase('tr-TR');
-  if (!normalized) return true;
+  const norm = normalize(text);
+  if (!norm) return true;
+  if (isAlwaysHallucination(norm)) return true;
+  if (!lowEnergy) return false;
+  return (
+    LOW_ENERGY_HALLUCINATION_PATTERNS.some((pattern) => pattern.test(norm)) ||
+    !/[\p{Script=Latin}\d]/u.test(norm)
+  );
+}
 
-  for (const pattern of ALWAYS_HALLUCINATION_PATTERNS) {
-    if (pattern.test(normalized)) {
-      return true;
-    }
-  }
+const sentences = new Intl.Segmenter('tr', { granularity: 'sentence' });
+const inlineTags =
+  /[^\S\n]*(?:\[(?:müz[iİ]k|mus[iİ]c|alk[ıI]ş|applause|gülüşmeler|laughter|sess[iİ]zl[iİ]k|s[iİ]lence|blank_aud[iİ]o)\]|\((?:müz[iİ]k|mus[iİ]c|alk[ıI]ş|applause|gülüşmeler|laughter|sess[iİ]zl[iİ]k|s[iİ]lence|blank_aud[iİ]o)\))/giu;
 
-  if (lowEnergy) {
-    for (const pattern of LOW_ENERGY_HALLUCINATION_PATTERNS) {
-      if (pattern.test(normalized)) {
-        return true;
-      }
-    }
-  }
-
-  return false;
+// Only the ALWAYS list applies here: a quiet "Teşekkürler." closing a real
+// message is speech, not a phantom line.
+export function stripHallucinatedEdges(text: string): string {
+  const parts = Array.from(sentences.segment(text), (s) => s.segment);
+  while (parts.length >= 2 && isAlwaysHallucination(normalize(parts[parts.length - 1])))
+    parts.pop();
+  while (parts.length >= 2 && isAlwaysHallucination(normalize(parts[0]))) parts.shift();
+  return parts
+    .join('')
+    .replace(inlineTags, '')
+    .replace(/ {2,}/g, ' ')
+    .replace(/\n /g, '\n')
+    .trim();
 }

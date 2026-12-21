@@ -6,12 +6,16 @@ import {
   type QuickKey,
   type AppSettings,
   type DictationSource,
+  type HistoryEntry,
 } from '../shared/types';
 import { check } from './validation';
+import { spokenEdits } from './cleanup/prompt';
 
 export class Dictation {
   readonly stream = new Incremental();
+  readonly createdAt = Date.now();
   private submitted = false;
+  private watchdog: ReturnType<typeof setTimeout> | undefined;
   readonly ready: Promise<void>;
   private target: Foreground | null = null;
   settings: AppSettings;
@@ -47,7 +51,14 @@ export class Dictation {
     ).then(() => {
       // These overrides are scoped to one recording, after program detection.
       if (quick === 'rawHotkey')
-        this.settings = { ...this.settings, mode: 'same-language', cleanupTier: 'off', terms: [] };
+        this.settings = {
+          ...this.settings,
+          mode: 'same-language',
+          cleanupTier: 'off',
+          terms: [],
+          promptPrefix: '',
+          promptSuffix: '',
+        };
       else if (quick === 'translateHotkey')
         this.settings = {
           ...this.settings,
@@ -81,7 +92,18 @@ export class Dictation {
   accept(payload: { id: string; source: DictationSource }) {
     if (!this.matches(payload) || this.submitted) return false;
     this.submitted = true;
+    this.settle();
     return true;
+  }
+
+  expect(ms: number, expired: () => void) {
+    this.settle();
+    this.watchdog = setTimeout(expired, ms);
+  }
+
+  settle() {
+    clearTimeout(this.watchdog);
+    this.watchdog = undefined;
   }
 }
 
@@ -92,4 +114,43 @@ export function audioSamples(samples: unknown): Float32Array {
       samples.every(Number.isFinite),
   );
   return samples;
+}
+
+// Only an erase command removes words; a take of new paragraph commands has none to remove.
+const PARAGRAPH = /yeni paragraf|new paragraph/giu;
+
+export function clearedByCommand(raw: string, settings: AppSettings): boolean {
+  return (
+    settings.selfCorrections &&
+    settings.cleanupTier !== 'off' &&
+    /\p{L}/u.test(raw.replace(PARAGRAPH, '')) &&
+    !spokenEdits(raw).trim()
+  );
+}
+
+// The recover shortcut and the tray copy repeat exactly what the last take sent.
+export class LastDictation {
+  text?: string;
+  needsReview = false;
+  private id?: string;
+
+  sent(text: string | undefined, needsReview: boolean, id?: string) {
+    this.text = text;
+    this.needsReview = needsReview;
+    this.id = id;
+  }
+
+  saved(id: string) {
+    this.id = id;
+  }
+
+  restore([entry]: HistoryEntry[]) {
+    if (!entry) return this.sent(undefined, false);
+    const text = typeof entry.sentText === 'string' ? entry.sentText : entry.finalText;
+    this.sent(text, !!entry.needsReview, entry.id);
+  }
+
+  deleted(id: string, history: HistoryEntry[]) {
+    if (id === this.id) this.restore(history);
+  }
 }

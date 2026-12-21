@@ -1,9 +1,10 @@
 import { loginItem } from './startup';
 import { foregroundApp } from './foreground';
 import { effectiveSettings, selectProfile, writingPatch } from '../shared/profiles';
+import { framePrompt } from '../shared/frame';
 import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel } from '../shared/text';
-import { audioSamples, Dictation } from './dictation';
+import { audioSamples, clearedByCommand, Dictation, LastDictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -31,6 +32,7 @@ import { MlService } from './ml/mlService';
 import { deliverText } from './pasteInjector';
 import { getSystemCapabilities, requestOsPermission } from './permissions';
 import { AppStore } from './store';
+import { runUiChecks } from './smokeUi';
 import {
   AppTray,
   configureNativeApplicationMenu,
@@ -60,6 +62,8 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 }
 
 const IS_SMOKE_TEST = process.argv.includes('--smoke-test');
+const OPEN_TIMEOUT_MS = IS_SMOKE_TEST ? 3000 : 10000;
+const SUBMIT_TIMEOUT_MS = IS_SMOKE_TEST ? 4000 : 15000;
 
 let mainWindow: BrowserWindow | null = null;
 let hudWindow: BrowserWindow | null = null;
@@ -78,10 +82,18 @@ let limitTimer: ReturnType<typeof setTimeout> | undefined;
 let isRecording = false;
 let isLocked = false;
 let isProcessing = false;
-let lastDictationText: string | undefined;
-let lastNeedsReview = false;
+const last = new LastDictation();
 let recovering = false;
 let hideHudTimer: ReturnType<typeof setTimeout> | null = null;
+let modelTask: 'download' | 'delete' | null = null;
+// Set only by the smoke lifecycle check: its takes use the default microphone
+// without standby, and 'takes' also skips the model pre-flight.
+let probe: 'model' | 'takes' | null = null;
+const smokeLog: (
+  | { kind: 'hud'; payload: HudPayload }
+  | { kind: 'result'; payload: DictationCompletedEvent }
+  | { kind: 'sync' }
+)[] = [];
 
 function t(tr: string, en: string) {
   return textFor(store.getSettings().uiLanguage)(tr, en);
@@ -95,6 +107,8 @@ function clearHudTimer(): void {
 }
 
 function sendToMain(channel: string, data: unknown): void {
+  if (IS_SMOKE_TEST && channel === 'dictation:result')
+    smokeLog.push({ kind: 'result', payload: data as DictationCompletedEvent });
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, data);
   }
@@ -107,7 +121,10 @@ function sendToHud(channel: string, data?: unknown): void {
 }
 
 function updateMicrophone(settings = store.getSettings()) {
-  sendToHud('hud:microphone', settings.warmMicrophone ? settings.microphoneDeviceId : undefined);
+  sendToHud(
+    'hud:microphone',
+    settings.warmMicrophone && !probe ? settings.microphoneDeviceId : undefined,
+  );
 }
 
 function refreshTray(settings = store.getSettings()): void {
@@ -116,7 +133,7 @@ function refreshTray(settings = store.getSettings()): void {
   appTray.refresh({
     settings: recording?.settings ?? effectiveSettings(settings),
     phase,
-    lastDictationText,
+    lastDictationText: last.text,
   });
 }
 
@@ -132,6 +149,7 @@ function emitHudState(patch: Partial<HudPayload> & Pick<HudPayload, 'phase'>): v
     source: currentSource,
     ...patch,
   };
+  if (IS_SMOKE_TEST) smokeLog.push({ kind: 'hud', payload });
   sendToHud('hud:state', payload);
   sendToMain('hud:state', payload);
 }
@@ -179,12 +197,17 @@ function startRecording(
   quick?: QuickKey,
 ): void {
   if (isRecording || isProcessing || recovering) return;
-  if (modelBusy || !hudWindow || hudWindow.isDestroyed() || hudWindow.webContents.isLoading()) {
-    hotkeyManager.forceIdle();
-    emitHudState({
-      phase: 'error',
-      message: t('Hazırlanıyor, tekrar deneyin.', 'Getting ready. Please try again.'),
-    });
+  if (modelTask === 'download') {
+    refuseStart(
+      t(
+        'Model indiriliyor. Bitince dikte edebilirsiniz.',
+        'A model is downloading. You can dictate when it finishes.',
+      ),
+    );
+    return;
+  }
+  if (modelTask || !hudWindow || hudWindow.isDestroyed() || hudWindow.webContents.isLoading()) {
+    refuseStart(t('Hazırlanıyor, tekrar deneyin.', 'Getting ready. Please try again.'));
     return;
   }
   clearHudTimer();
@@ -209,9 +232,22 @@ function startRecording(
     }
   });
   mlService.engine.setRecording(true);
-  void mlService.prepareWhisper(settings.whisperModel).catch(() => {
-    // A normal transcription will retry and report any persistent load error.
-  });
+  void mlService.prepareWhisper(settings.whisperModel).then(
+    (present) => {
+      if (!present && probe !== 'takes')
+        abortTake(
+          job,
+          t(
+            'Konuşma modeli yüklü değil. Modeller sekmesinden indirin.',
+            'No speech model is installed. Download one in Models.',
+          ),
+        );
+    },
+    () => {
+      // A normal transcription will retry and report any persistent load error.
+    },
+  );
+  job.expect(OPEN_TIMEOUT_MS, () => failRecording(job, 'mic'));
   limitTimer = setTimeout(() => stopRecording(), MAX_SECONDS * 1000);
   isRecording = true;
   isLocked = locked;
@@ -228,7 +264,7 @@ function startRecording(
   sendToHud('hud:start-recording', {
     id: recording.id,
     source,
-    deviceId: settings.microphoneDeviceId,
+    deviceId: probe ? 'default' : settings.microphoneDeviceId,
     incremental: settings.incremental,
     sounds: settings.sounds,
   });
@@ -250,11 +286,57 @@ function stopRecording(source?: DictationSource): void {
     message: t('Yazıya çevriliyor…', 'Transcribing…'),
   });
   sendToHud('hud:stop-recording', { source: activeSource, id: recording.id });
+  const job = recording;
+  job.expect(SUBMIT_TIMEOUT_MS, () => failRecording(job, recordingStarted ? 'audio' : 'mic'));
   refreshTray();
+}
+
+function refuseStart(message: string): void {
+  hotkeyManager.forceIdle();
+  clearHudTimer();
+  if (hudWindow && !hudWindow.isDestroyed() && !hudWindow.webContents.isLoading())
+    positionAndShowHud(hudWindow);
+  emitHudState({ phase: 'error', message });
+  scheduleHudHide(2400);
+}
+
+function emptyResult(source: DictationSource, emptyReason: string): DictationCompletedEvent {
+  return {
+    finalText: '',
+    rawWhisperText: '',
+    stage1Text: '',
+    usedLlm: false,
+    durationMs: 0,
+    pasted: false,
+    pasteMethod: 'none',
+    source,
+    emptyReason,
+  };
+}
+
+function abortTake(job: Dictation, message: string, hideMs = 3500): void {
+  if (recording !== job) return;
+  sendToHud('hud:cancel-recording');
+  releaseRecording();
+  refreshTray();
+  emitHudState({ phase: 'error', source: job.source, message });
+  sendToMain('dictation:result', emptyResult(job.source, message));
+  scheduleHudHide(hideMs);
+}
+
+function failRecording(job: Dictation, kind: 'mic' | 'audio'): void {
+  abortTake(
+    job,
+    kind === 'mic'
+      ? t('Mikrofonu ve izinleri kontrol edin.', 'Check microphone and permissions.')
+      : t('Ses kaydı işlenemedi.', 'Recording failed.'),
+    2800,
+  );
 }
 
 function releaseRecording(): void {
   clearTimeout(limitTimer);
+  recording?.settle();
   recording?.stream.cancel();
   mlService.engine.setRecording(false);
   recording = null;
@@ -318,10 +400,15 @@ async function applySettingsPatch(
     if (options.showModeHudToast) return store.getSettings();
     check(!changingShortcut);
   }
-  if (patch.acceleration !== undefined) check(!modelBusy && !isRecording && !isProcessing);
+  if (patch.acceleration !== undefined)
+    check(modelTask === null && !isRecording && !isProcessing);
   const wasEnabled = store.getSettings().launchAtLogin;
   const updated = await store.updateSettings(patch);
-  if (patch.launchAtLogin !== undefined && wasEnabled !== updated.launchAtLogin) {
+  if (
+    patch.launchAtLogin !== undefined &&
+    wasEnabled !== updated.launchAtLogin &&
+    store.issue !== 'unreadable'
+  ) {
     try {
       await loginItem(updated.launchAtLogin);
     } catch (err) {
@@ -361,6 +448,7 @@ async function buildCapabilitiesPayload() {
     speechBackend: mlService.engine.backend,
     packaged: app.isPackaged,
     unavailableShortcuts: hotkeyManager.unavailableShortcuts,
+    settingsIssue: store.issue,
     ...(await getSystemCapabilities({
       ...diag,
       modelsCacheDir: mlService.getCacheDir(),
@@ -407,14 +495,17 @@ function handle(channel: string, callback: Parameters<typeof ipcMain.handle>[1])
   });
 }
 
-let modelBusy = false;
-async function changeModel<T>(id: ModelId, task: () => Promise<T>): Promise<T> {
-  check(knownModel(id) && !modelBusy && !isRecording && !isProcessing);
-  modelBusy = true;
+async function changeModel<T>(
+  id: ModelId,
+  kind: 'download' | 'delete',
+  task: () => Promise<T>,
+): Promise<T> {
+  check(knownModel(id) && modelTask === null && !isRecording && !isProcessing);
+  modelTask = kind;
   try {
     return await task();
   } finally {
-    modelBusy = false;
+    modelTask = null;
   }
 }
 
@@ -435,8 +526,8 @@ function registerIpcHandlers(): void {
   handle('settings:update', async (_, patch: Partial<AppSettings>) => applySettingsPatch(patch));
 
   handle('settings:reset', async () => {
-    check(!modelBusy && !isRecording && !isProcessing);
-    if (store.getSettings().launchAtLogin) await loginItem(false);
+    check(modelTask === null && !isRecording && !isProcessing);
+    if (store.getSettings().launchAtLogin || store.issue === 'unreadable') await loginItem(false);
     const updated = await store.resetSettings();
     mlService.engine.configure(updated);
     updateMicrophone(updated);
@@ -450,14 +541,14 @@ function registerIpcHandlers(): void {
   handle('models:list', () => mlService.listModels(store.getSettings()));
 
   handle('models:download', (_, modelId: ModelId) =>
-    changeModel(modelId, async () => {
+    changeModel(modelId, 'download', async () => {
       await mlService.downloadModel(modelId);
       return mlService.listModels(store.getSettings());
     }),
   );
 
   handle('models:delete', (_, modelId: ModelId) =>
-    changeModel(modelId, async () => {
+    changeModel(modelId, 'delete', async () => {
       await mlService.deleteModel(modelId);
       const currentSettings = store.getSettings();
       if (modelId === TRANSLATOR || modelId === currentSettings.cleanupLlmModel) {
@@ -497,8 +588,7 @@ function registerIpcHandlers(): void {
   handle('history:delete', async (_, id: string) => {
     check(boundedText(id, 128));
     const entries = await store.deleteHistoryItem(id);
-    lastDictationText = entries[0]?.finalText;
-    lastNeedsReview = !!entries[0]?.needsReview;
+    last.deleted(id, entries);
     refreshTray();
     sendToMain('history:changed', entries);
     return entries;
@@ -506,7 +596,7 @@ function registerIpcHandlers(): void {
 
   handle('history:clear', async () => {
     const entries = await store.clearHistory();
-    lastDictationText = undefined;
+    last.restore(entries);
     refreshTray();
     sendToMain('history:changed', entries);
     return entries;
@@ -594,31 +684,17 @@ function registerIpcHandlers(): void {
     (_, payload: { message: string; source: DictationSource; id: string }) => {
       if (!recording?.matches(payload)) return;
       check(boundedText(payload.message, 512));
-      const message =
-        payload.message === 'mic'
-          ? t('Mikrofonu ve izinleri kontrol edin.', 'Check microphone and permissions.')
-          : t('Ses kaydı işlenemedi.', 'Recording failed.');
-      releaseRecording();
-      refreshTray();
-      emitHudState({ phase: 'error', source: payload.source, message });
-      sendToMain('dictation:result', {
-        finalText: '',
-        rawWhisperText: '',
-        stage1Text: '',
-        usedLlm: false,
-        durationMs: 0,
-        pasted: false,
-        pasteMethod: 'none',
-        source: payload.source,
-        emptyReason: message,
-      } satisfies DictationCompletedEvent);
-      scheduleHudHide(2800);
+      failRecording(recording, payload.message === 'mic' ? 'mic' : 'audio');
     },
   );
 
-  handle('hud:sync', () => updateMicrophone());
+  handle('hud:sync', () => {
+    if (IS_SMOKE_TEST) smokeLog.push({ kind: 'sync' });
+    updateMicrophone();
+  });
   handle('hud:ready', (_, id: string) => {
     if (!isRecording || recording?.id !== id || recordingStarted) return;
+    recording.settle();
     recordingStarted = Date.now();
     emitHudState({ phase: 'listening' });
   });
@@ -677,10 +753,20 @@ function registerIpcHandlers(): void {
 
       if (result.empty || !result.finalText.trim()) {
         refreshTray();
+        const silentMic = !recordingStarted && Date.now() - job.createdAt >= 1500;
+        const cleared = !silentMic && clearedByCommand(result.rawWhisperText, settings);
+        const micText = t(
+          'Mikrofonu ve izinleri kontrol edin.',
+          'Check microphone and permissions.',
+        );
         emitHudState({
-          phase: 'empty',
+          phase: silentMic ? 'error' : 'empty',
           source: payload.source,
-          message: t('Konuşma algılanmadı', 'No speech detected'),
+          message: silentMic
+            ? micText
+            : cleared
+              ? t('Komut metni sildi', 'Cleared by voice command')
+              : t('Konuşma algılanmadı', 'No speech detected'),
         });
         sendToMain('dictation:result', {
           finalText: '',
@@ -691,22 +777,30 @@ function registerIpcHandlers(): void {
           pasted: false,
           pasteMethod: 'none',
           source: payload.source,
-          emptyReason: t(
-            'Ses algılanmadı. Mikrofonu kontrol edip tekrar deneyin.',
-            'No speech detected. Check your microphone and try again.',
-          ),
+          emptyReason: silentMic
+            ? micText
+            : cleared
+              ? t(
+                  '“Baştan başla” veya “Son cümleyi sil” komutu bu kayıttaki metnin tamamını sildi. Bu sözleri metin olarak yazdırmak için “Son söylediğimi kullan” seçeneğini kapatın.',
+                  'A “Start over” or “Delete the last sentence” command removed everything in this take. Turn off “Resolve spoken corrections” to dictate those words as text.',
+                )
+              : t(
+                  'Ses algılanmadı. Mikrofonu kontrol edip tekrar deneyin.',
+                  'No speech detected. Check your microphone and try again.',
+                ),
         } satisfies DictationCompletedEvent);
-        scheduleHudHide(1600);
+        scheduleHudHide(silentMic || cleared ? 2800 : 1600);
         return;
       }
 
       // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
       let focusLost = job.unidentified || (!job.studio && Boolean(mainWindow?.isFocused()));
+      const outgoing = framePrompt(result.finalText, settings);
       if (!result.needsReview && !job.studio && !focusLost) {
         try {
           pasteOutcome = await deliverText(
-            result.finalText,
+            outgoing,
             settings,
             hotkeyManager.getUiohookAdapter(),
             () => recording === job && !mainWindow?.isFocused(),
@@ -721,8 +815,8 @@ function registerIpcHandlers(): void {
         }
       }
       if (recording !== job) return;
-      lastDictationText = result.finalText;
-      lastNeedsReview = !!result.needsReview;
+      const sent = pasteOutcome.method === 'studio-scratchpad' ? result.finalText : outgoing;
+      last.sent(sent, !!result.needsReview);
       let savedEntry: HistoryEntry | undefined;
       let historySaved = true;
       if (settings.saveHistory && store.getSettings().saveHistory) {
@@ -735,6 +829,7 @@ function registerIpcHandlers(): void {
           needsReview: result.needsReview,
           stage1Text: result.stage1Text,
           finalText: result.finalText,
+          sentText: sent !== result.finalText ? sent : undefined,
           usedLlm: result.usedLlm,
           whisperModel: settings.whisperModel,
           cleanupLlmModel:
@@ -748,6 +843,7 @@ function registerIpcHandlers(): void {
         try {
           const updatedHistory = await store.addHistoryEntry(entry);
           savedEntry = entry;
+          if (last.text === sent) last.saved(entry.id);
           sendToMain('history:changed', updatedHistory);
         } catch {
           historySaved = false;
@@ -760,7 +856,7 @@ function registerIpcHandlers(): void {
       const wordCount = result.finalText.split(/\s+/).filter(Boolean).length;
       const action =
         pasteOutcome.method === 'studio-scratchpad'
-          ? t('Stüdyoya eklendi', 'Added to studio')
+          ? t('Stüdyoya eklendi', 'Added to Studio')
           : pasteOutcome.pasted
             ? t('Yapıştırıldı', 'Pasted')
             : t('Kopyalandı', 'Copied');
@@ -786,6 +882,7 @@ function registerIpcHandlers(): void {
         focusLost,
         correctedSource: result.correctedSource,
         needsReview: result.needsReview,
+        review: result.review,
         directFallback: result.directFallback,
         editorFallback: result.editorFallback,
         finalText: result.finalText,
@@ -816,17 +913,7 @@ function registerIpcHandlers(): void {
         source: payload.source,
         message,
       });
-      sendToMain('dictation:result', {
-        finalText: '',
-        rawWhisperText: '',
-        stage1Text: '',
-        usedLlm: false,
-        durationMs: 0,
-        pasted: false,
-        pasteMethod: 'none',
-        source: payload.source,
-        emptyReason: message,
-      } satisfies DictationCompletedEvent);
+      sendToMain('dictation:result', emptyResult(payload.source, message));
       scheduleHudHide(3000);
     } finally {
       if (recording === job) {
@@ -860,11 +947,136 @@ function configureMediaPermissions(): void {
   });
 }
 
+async function lifecycleCheck(modelReady: boolean): Promise<void> {
+  const hud = hudWindow!;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const until = async (cond: () => boolean, ms: number) => {
+    const end = Date.now() + ms;
+    while (!cond()) {
+      if (Date.now() > end) return false;
+      await sleep(25);
+    }
+    return true;
+  };
+  const last = () => smokeLog.flatMap((e) => (e.kind === 'hud' ? [e.payload] : [])).at(-1);
+  const fail = (label: string): never => {
+    throw new Error(`${label} (HUD: ${last()?.phase} ${last()?.message ?? ''})`);
+  };
+  const results = () => smokeLog.flatMap((e) => (e.kind === 'result' ? [e.payload] : []));
+  const syncs = () => smokeLog.filter((e) => e.kind === 'sync').length;
+  const idle = () => !isRecording && !isProcessing && recording === null;
+  const micText = t('Mikrofonu ve izinleri kontrol edin.', 'Check microphone and permissions.');
+  const failedWith = (message: string) => () =>
+    idle() && last()?.phase === 'error' && last()?.message === message;
+  const stubMicrophone = (stub: string) =>
+    hud.webContents.executeJavaScript(
+      `(() => { const media = navigator.mediaDevices; window.__sozyazOpen ??= media.getUserMedia; media.getUserMedia = ${stub}; return true; })()`,
+    );
+  const restoreMicrophone = () =>
+    hud.webContents.executeJavaScript(
+      '(() => { navigator.mediaDevices.getUserMedia = window.__sozyazOpen; return true; })()',
+    );
+  const takeReady = async (label: string) => {
+    startRecording('hotkey', true, true);
+    if (!(await until(() => recordingStarted > 0, OPEN_TIMEOUT_MS + 2000)))
+      fail(label + ': microphone not ready');
+  };
+  if (!(await until(() => syncs() > 0, 5000))) fail('HUD did not subscribe');
+  probe = 'model';
+  updateMicrophone();
+
+  modelTask = 'download';
+  startRecording('hotkey', false);
+  if (!hud.isVisible()) fail('refused start: HUD hidden');
+  if (
+    last()?.phase !== 'error' ||
+    last()?.message !==
+      t(
+        'Model indiriliyor. Bitince dikte edebilirsiniz.',
+        'A model is downloading. You can dictate when it finishes.',
+      )
+  )
+    fail('refused start: no download message');
+  if (isRecording) fail('refused start: recording');
+  modelTask = null;
+  if (!(await until(() => last()?.phase === 'idle' && !hud.isVisible(), 3000)))
+    fail('refused start: HUD stayed open');
+
+  if (!modelReady) {
+    const before = results().length;
+    const modelText = t(
+      'Konuşma modeli yüklü değil. Modeller sekmesinden indirin.',
+      'No speech model is installed. Download one in Models.',
+    );
+    startRecording('hotkey', true, true);
+    if (!(await until(() => !isRecording && results().length > before, 2000)))
+      fail('preflight: take not aborted');
+    await sleep(100);
+    if (results().length !== before + 1 || results().at(-1)?.emptyReason !== modelText)
+      fail('preflight: wrong result');
+    if (last()?.phase !== 'error') fail('preflight: no error');
+  }
+  probe = 'takes';
+
+  let before = results().length;
+  await takeReady('take');
+  if (!hud.isVisible() || last()?.phase !== 'listening') fail('take: HUD not listening');
+  await sleep(700);
+  stopRecording();
+  if (!(await until(() => !isProcessing, modelReady ? 120000 : 15000)))
+    fail('take: still processing');
+  if (results().length !== before + 1) fail('take: expected one result');
+  if (!['done', 'empty', 'error'].includes(last()?.phase ?? '')) fail('take: not finished');
+  if (recording !== null) fail('take: not released');
+
+  before = results().length;
+  await takeReady('cancel');
+  cancelRecording();
+  if (!idle() || hud.isVisible() || last()?.phase !== 'idle') fail('cancel: not idle');
+  await sleep(300);
+  if (results().length !== before) fail('cancel: produced a result');
+
+  before = results().length;
+  startRecording('hotkey', false);
+  stopRecording();
+  if (!(await until(idle, modelReady ? 120000 : 15000))) fail('quick release: not settled');
+  await sleep(100);
+  if (results().length !== before + 1) fail('quick release: expected one result');
+
+  await stubMicrophone("() => Promise.reject(new DOMException('Denied', 'NotAllowedError'))");
+  startRecording('hotkey', true, true);
+  if (!(await until(failedWith(micText), 3000))) fail('microphone failure: not reported');
+  await restoreMicrophone();
+
+  await stubMicrophone('() => new Promise(() => {})');
+  startRecording('hotkey', true, true);
+  if (!(await until(failedWith(micText), OPEN_TIMEOUT_MS + 2000)))
+    fail('hung microphone: not reported');
+  await restoreMicrophone();
+
+  await takeReady('reload');
+  const subscribed = syncs();
+  hud.webContents.reload();
+  stopRecording();
+  const ended = () =>
+    idle() && (modelReady ? ['done', 'empty', 'error'] : ['error']).includes(last()?.phase ?? '');
+  if (!(await until(ended, SUBMIT_TIMEOUT_MS + 3000))) fail('reload: take not settled');
+  if (!(await until(() => syncs() > subscribed && !hud.webContents.isLoading(), 10000)))
+    fail('reload: HUD did not load');
+  await takeReady('after reload');
+  cancelRecording();
+  if (!idle()) fail('after reload: not idle');
+  probe = null;
+  updateMicrophone();
+  process.stdout.write('SOZYAZ_LIFECYCLE_OK\n');
+}
+
 async function runSmokeTest(): Promise<void> {
-  const timeout = setTimeout(() => {
+  const expire = () => {
     console.error('SOZYAZ_SMOKE_TEST_TIMEOUT');
     app.exit(1);
-  }, 20000);
+  };
+  let timeout = setTimeout(expire, 90000);
 
   try {
     const loadMain = new Promise<void>((resolve) => {
@@ -891,11 +1103,19 @@ async function runSmokeTest(): Promise<void> {
       ),
     ]);
     if (!studioReady || !hudReady) throw new Error('Invalid preload surface');
+    if (process.platform !== 'darwin' && session.defaultSession.getSpellCheckerLanguages().length)
+      throw new Error('Spellcheck languages configured');
     const models = await mlService.listModels(store.getSettings());
     const activeWhisper = models.find((m) => m.id === store.getSettings().whisperModel);
     if (activeWhisper?.downloaded && activeWhisper.bundled) {
       process.stdout.write('SOZYAZ_BUNDLED_MODEL_READY\n');
     }
+    if (activeWhisper?.downloaded) {
+      clearTimeout(timeout);
+      timeout = setTimeout(expire, 180000);
+    }
+    await lifecycleCheck(!!activeWhisper?.downloaded);
+    await runUiChecks(mainWindow);
     clearTimeout(timeout);
     process.stdout.write('SOZYAZ_SMOKE_TEST_OK\n');
     await mlService.terminate();
@@ -918,11 +1138,11 @@ async function quickAction(action: QuickKey) {
   }
   if (isRecording || !hudWindow) return;
   recovering = true;
-  const text = lastDictationText;
-  const active = () => !isQuitting && !mainWindow?.isFocused() && lastDictationText === text;
+  const text = last.text;
+  const active = () => !isQuitting && !mainWindow?.isFocused() && last.text === text;
   let message = t('Son dikte yok', 'No recent dictation');
   try {
-    if (lastNeedsReview && text) message = t('Stüdyoda kontrol edin', 'Review in Studio');
+    if (last.needsReview && text) message = t('Stüdyoda kontrol edin', 'Review in Studio');
     else if (text) {
       message = t('Hedefi kontrol edin', 'Check the target');
       const job = new Dictation(
@@ -943,7 +1163,7 @@ async function quickAction(action: QuickKey) {
         );
         if (outcome.pasted) message = t('Tekrar yapıştırıldı', 'Pasted again');
         else if (outcome.method === 'clipboard-only') message = t('Kopyalandı', 'Copied');
-      } else if (job.studio && text === lastDictationText) {
+      } else if (job.studio && text === last.text) {
         await clipboard.writeText(text);
         message = t('Kopyalandı', 'Copied');
       }
@@ -974,6 +1194,14 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.whenReady();
+  // This must be the first use of the default session. Otherwise Chromium
+  // downloads Hunspell dictionaries from Google even with spellcheck disabled.
+  try {
+    session.defaultSession.setSpellCheckerLanguages([]);
+    session.defaultSession.setSpellCheckerEnabled(false);
+  } catch {
+    // macOS uses the system spellchecker.
+  }
 
   configureMediaPermissions();
 
@@ -985,8 +1213,7 @@ async function bootstrap(): Promise<void> {
 
   store = new AppStore(userDataDir);
   await store.load();
-  lastDictationText = store.getHistory()[0]?.finalText;
-  lastNeedsReview = !!store.getHistory()[0]?.needsReview;
+  last.restore(store.getHistory());
 
   mlService = new MlService(modelsCacheDir, bundledModelsDir);
   mlService.on('download-progress', (event) => {
@@ -1049,8 +1276,8 @@ async function bootstrap(): Promise<void> {
       cancelRecording();
     },
     onCopyLastDictation: () => {
-      if (lastDictationText) {
-        clipboard.writeText(lastDictationText);
+      if (last.text) {
+        clipboard.writeText(last.text);
       }
     },
     onQuit: () => {
@@ -1077,7 +1304,7 @@ async function bootstrap(): Promise<void> {
     appTray.init({
       settings: effectiveSettings(initialSettings),
       phase: 'idle',
-      lastDictationText,
+      lastDictationText: last.text,
     });
     hotkeyManager.init(false);
   } else {

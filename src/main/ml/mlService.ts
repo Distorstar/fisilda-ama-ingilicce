@@ -194,11 +194,11 @@ export class MlService extends EventEmitter {
 
   // Start loading local weights while the user speaks. The worker serializes
   // requests and reuses the pipeline when it receives the recorded audio.
-  public async prepareWhisper(id: AppSettings['whisperModel']): Promise<void> {
+  public async prepareWhisper(id: AppSettings['whisperModel']): Promise<boolean> {
     const loc = await this.resolveModelLocation(id);
-    if (loc.downloaded && loc.cacheRootDir) {
-      await this.engine.call({ type: 'load-model', modelId: id, modelCacheDir: loc.cacheRootDir });
-    }
+    if (!loc.downloaded || !loc.cacheRootDir) return false;
+    await this.engine.call({ type: 'load-model', modelId: id, modelCacheDir: loc.cacheRootDir });
+    return true;
   }
 
   private editingOptions(s: AppSettings) {

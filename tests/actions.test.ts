@@ -49,6 +49,34 @@ it('applies one-shot mode overrides after resolving the active app without chang
     expect(settings.profiles[0]).toEqual(profile);
   }
 });
+it('keeps the profile prompt frame for every shortcut except raw dictation', async () => {
+  const framed = readSettings({
+    promptPrefix: 'Global.',
+    profiles: [
+      {
+        ...profile,
+        promptPrefix: 'You are a reviewer.',
+        promptSuffix: 'Please answer in Turkish.',
+      },
+    ],
+  });
+  for (const key of [undefined, 'rawHotkey', 'translateHotkey', 'promptHotkey'] as const) {
+    const job = new Dictation(
+      'f',
+      'hotkey',
+      framed,
+      false,
+      async () => ({ program: 'Code.exe', token: '42' }),
+      key,
+    );
+    await job.ready;
+    expect([job.settings.promptPrefix, job.settings.promptSuffix]).toEqual(
+      key === 'rawHotkey' ? ['', ''] : ['You are a reviewer.', 'Please answer in Turkish.'],
+    );
+  }
+  expect(framed.profiles[0].promptSuffix).toBe('Please answer in Turkish.');
+  expect(framed.promptPrefix).toBe('Global.');
+});
 it('rejects conflicts between new and existing shortcuts and invalid delays', () => {
   expect(() => readSettings({ rawHotkey: 'Alt+Ctrl+M' })).toThrow();
   expect(() => readSettings({ promptHotkey: 'Ctrl+F7', recoverHotkey: 'Ctrl+F7' })).toThrow();

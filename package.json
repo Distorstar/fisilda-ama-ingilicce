@@ -1,7 +1,7 @@
 {
   "name": "sozyaz",
   "productName": "Sözyaz",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Türkçe konuşmayı çevrimdışı İngilizce istemlere dönüştüren masaüstü dikte uygulaması.",
   "main": "./out/main/index.js",
   "author": "Ege Berk <egebozudogru@outlook.com>",
@@ -13,11 +13,12 @@
     "preview": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "smoke-test": "node scripts/ensure-electron.mjs && electron ./out/main/index.js --ozone-platform=headless --disable-gpu --no-sandbox --smoke-test",
+    "smoke-test": "node scripts/ensure-electron.mjs && electron ./out/main/index.js --ozone-platform=headless --disable-gpu --no-sandbox --smoke-test --use-fake-device-for-media-stream --use-fake-ui-for-media-stream",
     "prepare-bundle": "node scripts/generate-icons.mjs && node scripts/fetch-bundled-model.mjs",
     "package:win": "npm run prepare-bundle && npm run build && electron-builder --win --x64 --publish never",
     "package:mac": "npm run prepare-bundle && npm run build && electron-builder --mac --publish never",
-    "package:linux": "npm run prepare-bundle && npm run build && APPIMAGE_EXTRACT_AND_RUN=1 electron-builder --linux --publish never"
+    "package:linux": "npm run prepare-bundle && npm run build && APPIMAGE_EXTRACT_AND_RUN=1 electron-builder --linux --publish never",
+    "offline-check": "node scripts/ensure-electron.mjs && node scripts/offline-check.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",

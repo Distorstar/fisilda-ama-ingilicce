@@ -44,6 +44,8 @@ export type ProfileSettings = Pick<
   | 'cleanupTier'
   | 'autoPaste'
   | 'instructions'
+  | 'promptPrefix'
+  | 'promptSuffix'
   | 'structure'
   | 'pasteMethod'
   | 'restoreDelay'
@@ -76,6 +78,8 @@ export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
   editorModel: string;
   structure: boolean;
   instructions: string;
+  promptPrefix: string;
+  promptSuffix: string;
   technical: boolean;
   profiles: AppProfile[];
   profileId: string;
@@ -109,6 +113,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorModel: 'qwen3:8b',
   structure: false,
   instructions: '',
+  promptPrefix: '',
+  promptSuffix: '',
   technical: true,
   pasteMethod: 'default',
   restoreDelay: 350,
@@ -200,6 +206,7 @@ export interface HistoryEntry {
   rawWhisperText: string;
   stage1Text: string;
   finalText: string;
+  sentText?: string;
   usedLlm: boolean;
   whisperModel: WhisperModelId;
   cleanupLlmModel?: CleanupLlmModelId;
@@ -227,6 +234,7 @@ export interface SystemCapabilities {
   accessibilityTrusted: boolean;
   modelsCacheDir: string;
   bundledModelsDir: string;
+  settingsIssue?: 'corrupt' | 'unreadable' | 'partial';
 }
 
 export const MAX_SECONDS = 300;
@@ -237,9 +245,28 @@ export interface AudioSubmitPayload {
   source: DictationSource;
 }
 
+export const REVIEW_REASONS = [
+  'number',
+  'literal',
+  'negation-lost',
+  'only',
+  'negation-added',
+  'reversed',
+  'step',
+  'short',
+  'name',
+] as const;
+export type ReviewReason = (typeof REVIEW_REASONS)[number];
+export interface ReviewNote {
+  reason: ReviewReason;
+  source: string;
+  output: string;
+}
+
 export interface TranslationInfo {
   correctedSource?: string;
   needsReview?: boolean;
+  review?: ReviewNote[];
   directFallback?: boolean;
   editorFallback?: boolean;
 }

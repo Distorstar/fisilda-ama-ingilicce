@@ -1,6 +1,6 @@
 import { editorNames } from './OutputOptions';
 import { ProfilePicker, TonePicker } from './Profiles';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   AppTabId,
@@ -11,6 +11,11 @@ import type {
   SystemCapabilities,
 } from '../../../shared/types';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { setupIssues } from '../../../shared/setup';
+import { micAction } from '../../../shared/studio';
+import { ReviewFlag, ReviewNotes } from './ReviewNotes';
+import type { SettingsPanelId } from './SettingsPanel';
+import { SetupCard } from './SetupCard';
 import { Copy, Icon, useText } from './Ui';
 
 interface Props {
@@ -28,8 +33,11 @@ interface Props {
   downloading: boolean;
   result: DictationCompletedEvent | null;
   update: (patch: Partial<AppSettings>) => Promise<void>;
-  open: (tab: AppTabId) => void;
+  open: (tab: AppTabId, panel?: SettingsPanelId) => void;
   forget: () => void;
+  follow: boolean;
+  followed: () => void;
+  refreshCaps: () => Promise<void>;
 }
 
 function Wave({ levels }: { levels: number[] | null }) {
@@ -52,17 +60,35 @@ function Wave({ levels }: { levels: number[] | null }) {
   );
 }
 
+function sample(settings: AppSettings, source: boolean) {
+  return source
+    ? 'Bu raporu üç değil beş maddede özetle.'
+    : settings.mode === 'tr-to-en'
+      ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
+      : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.';
+}
+
 function Preview({ settings, source }: { settings: AppSettings; source: boolean }) {
   const t = useText();
-  const [input, setInput] = useState(
-    source
-      ? 'Bu raporu üç değil beş maddede özetle.'
-      : settings.mode === 'tr-to-en'
-        ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
-        : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
-  );
+  const [input, setInput] = useState(() => sample(settings, source));
   const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
   const [running, setRunning] = useState(false);
+  const touched = useRef(false);
+  const generation = useRef(0);
+  const signature =
+    String(source) +
+    settings.translation +
+    settings.mode +
+    settings.sameLanguageSource +
+    settings.cleanupTier +
+    settings.tone +
+    settings.selfCorrections +
+    JSON.stringify(settings.terms);
+  useEffect(() => {
+    generation.current++;
+    setPreview(null);
+    if (!touched.current) setInput(sample(settings, source));
+  }, [signature]);
   return (
     <details className="preview">
       <summary>
@@ -87,16 +113,16 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
           e.preventDefault();
           if (!input.trim() || running) return;
           setRunning(true);
+          const asked = generation.current;
           try {
-            setPreview(
-              await window.sozyaz.testSmartCleanup(
-                input,
-                settings.mode,
-                settings.cleanupTier === 'rules-and-llm',
-                settings.sameLanguageSource,
-                source,
-              ),
+            const next = await window.sozyaz.testSmartCleanup(
+              input,
+              settings.mode,
+              settings.cleanupTier === 'rules-and-llm',
+              settings.sameLanguageSource,
+              source,
             );
+            if (asked === generation.current) setPreview(next);
           } finally {
             setRunning(false);
           }
@@ -108,6 +134,7 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
           aria-label={t('Deneme metni', 'Sample text')}
           disabled={running}
           onChange={(e) => {
+            touched.current = true;
             setInput(e.target.value);
             setPreview(null);
           }}
@@ -124,7 +151,7 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
               <br />
             </>
           )}
-          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.needsReview && <ReviewFlag notes={preview.review} />}
           {preview.editorFallback && (
             <b>{t('Düzenleyici kullanılamadı · ', 'Editor skipped · ')}</b>
           )}
@@ -235,7 +262,7 @@ function RetryTranslation({
       </div>
       {next && (
         <p role="status">
-          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.needsReview && <ReviewFlag notes={preview.review} />}
           {next}
         </p>
       )}
@@ -260,6 +287,9 @@ export function DictateStudio({
   update,
   open,
   forget,
+  follow,
+  followed,
+  refreshCaps,
 }: Props) {
   const t = useText();
   const [levels, setLevels] = useState<number[] | null>(null);
@@ -268,12 +298,41 @@ export function DictateStudio({
   const listening = phase === 'listening';
   const processing = phase === 'processing';
   const busy = listening || processing;
+  const changedAt = useRef(0);
+  const mounted = useRef(false);
+  const coarse = listening ? 'l' : processing ? 'p' : 'i';
+  const micRef = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (mounted.current) changedAt.current = Date.now();
+    mounted.current = true;
+    if (coarse !== 'i') return;
+    // The disabled mic loses focus while processing; hand it back so Space can start the next take.
+    if (refocus.current && document.activeElement === document.body) micRef.current?.focus();
+    refocus.current = false;
+  }, [coarse]);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || !result || !draft.endsWith(result.finalText)) return;
+    el.scrollTop = el.scrollHeight;
+    el.scrollIntoView({ block: 'nearest' });
+  }, [result]);
+  // Text added from History arrives while Studio is closed, so the end is shown when it opens.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || !follow) return;
+    el.scrollTop = el.scrollHeight;
+    el.scrollIntoView({ block: 'nearest' });
+    followed();
+  }, [follow]);
+  const issues = setupIssues(caps, settings);
   useEffect(() => {
     if (listening) return window.sozyaz.onLevels(setLevels);
     setLevels(null);
   }, [listening]);
   const translating = settings.mode === 'tr-to-en';
-  const hotkey = formatAcceleratorForDisplay(settings.hotkey, caps.platform);
+  const hotkey = formatAcceleratorForDisplay(settings.hotkey, caps.platform, settings.uiLanguage);
   const words = draft.trim() ? draft.trim().split(/\s+/u).length : 0;
   useEffect(() => {
     if (!listening) return;
@@ -285,19 +344,25 @@ export function DictateStudio({
   useEffect(() => {
     if (draft) setUndo('');
   }, [draft]);
-  const title = !ready
-    ? t('Modellere git', 'View models')
-    : listening
-      ? t('Bitir', 'Finish')
-      : processing
-        ? t('İptal et', 'Cancel')
+  const title = processing
+    ? t('İşleniyor…', 'Processing…')
+    : !ready
+      ? t('Modellere git', 'View models')
+      : listening
+        ? t('Bitir', 'Finish')
         : t('Dikteyi başlat', 'Start dictation');
-  const toggle = () =>
-    listening
-      ? window.sozyaz.stopDictation()
-      : processing
-        ? window.sozyaz.cancelDictation()
-        : window.sozyaz.startStudioDictation();
+  const press = () => {
+    const sinceChangeMs = Date.now() - changedAt.current;
+    switch (micAction({ ready, downloading, phase, sinceChangeMs })) {
+      case 'models':
+        return open('models');
+      case 'start':
+        return void window.sozyaz.startStudioDictation();
+      case 'finish':
+        refocus.current = document.activeElement === micRef.current;
+        return void window.sozyaz.stopDictation();
+    }
+  };
   const trigger =
     settings.triggerMode === 'toggle' || caps.hotkeyBackend === 'globalShortcut'
       ? t('Başlatmak ve bitirmek için basın.', 'Press to start and again to finish.')
@@ -319,16 +384,8 @@ export function DictateStudio({
           {ready ? model : t('Model gerekli', 'Model required')}
         </button>
       </header>
-      {caps.hotkeyWarning && (
-        <div className="banner">
-          {t(
-            'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
-            'Global shortcut unavailable. You can still dictate in the studio.',
-          )}
-          <button className="btn" onClick={() => open('settings')}>
-            {t('Ayarlar', 'Settings')}
-          </button>
-        </div>
+      {issues.length > 0 && (
+        <SetupCard {...{ issues, caps, settings, open }} refresh={refreshCaps} />
       )}
       <div className="tools profile-bar">
         <ProfilePicker {...{ settings, update, busy }} />
@@ -383,13 +440,18 @@ export function DictateStudio({
           <Wave levels={levels} />
           <button
             id="studio-dictate-btn"
+            ref={micRef}
             className="mic"
             aria-label={title}
             title={title}
-            disabled={!busy && downloading}
-            onClick={() => (ready ? void toggle() : open('models'))}
+            disabled={processing || (!busy && downloading)}
+            onClick={press}
           >
-            <Icon name={!ready ? 'download' : busy ? 'stop' : 'dictate'} />
+            {processing ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <Icon name={!ready ? 'download' : listening ? 'stop' : 'dictate'} />
+            )}
           </button>
           <Wave levels={levels} />
         </div>
@@ -452,6 +514,7 @@ export function DictateStudio({
         </div>
         <textarea
           id="scratchpad-editor"
+          ref={editorRef}
           value={draft}
           aria-label={t('İstem metni', 'Prompt text')}
           spellCheck={false}
@@ -516,6 +579,7 @@ export function DictateStudio({
           <p>
             <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
           </p>
+          {!!result.review?.length && <ReviewNotes notes={result.review} />}
           <Copy text={result.finalText} />
           {translatorReady && result.correctedSource && result.correctedSource.length <= 4000 && (
             <RetryTranslation
@@ -630,16 +694,6 @@ export function DictateStudio({
       </p>
       <Preview
         source={translating && translatorReady && settings.translation === 'source'}
-        key={
-          settings.translation +
-          translatorReady +
-          settings.mode +
-          settings.sameLanguageSource +
-          settings.cleanupTier +
-          settings.tone +
-          settings.selfCorrections +
-          JSON.stringify(settings.terms)
-        }
         settings={settings}
       />
     </>

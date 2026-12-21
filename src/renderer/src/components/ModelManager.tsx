@@ -45,7 +45,10 @@ export function ModelManager({
             m.id === settings.cleanupLlmModel &&
             settings.cleanupTier === 'rules-and-llm';
     const active = selected && m.downloaded;
-    const pct = Math.max(0, Math.min(100, Math.round(progress?.progress ?? 0)));
+    const own = progress?.modelId === m.id ? progress : null;
+    const raw = own?.progress ?? 0;
+    const pct = Math.max(0, Math.min(100, Math.floor(raw)));
+    const mb = (n: number) => Math.round(n / 1048576).toLocaleString(settings.uiLanguage);
     const activate = () =>
       update(
         m.kind === 'whisper'
@@ -131,10 +134,27 @@ export function ModelManager({
         </div>
         {downloading === m.id && (
           <div role="status">
-            <progress value={pct || undefined} max={100} />
-            <p>
-              {progress?.file} {pct > 0 ? pct + '%' : t('Hazırlanıyor…', 'Preparing…')}
-            </p>
+            {raw >= 100 ? (
+              <>
+                <progress />
+                <p>{t('Doğrulanıyor…', 'Verifying…')}</p>
+              </>
+            ) : own?.total ? (
+              <>
+                <progress value={pct} max={100} />
+                <p>{`${mb(own.loaded ?? 0)} / ${mb(own.total)} MB · ` + t('%' + pct, pct + '%')}</p>
+              </>
+            ) : own?.loaded ? (
+              <>
+                <progress />
+                <p>{t(`${mb(own.loaded)} MB indirildi`, `${mb(own.loaded)} MB downloaded`)}</p>
+              </>
+            ) : (
+              <>
+                <progress />
+                <p>{t('Hazırlanıyor…', 'Preparing…')}</p>
+              </>
+            )}
           </div>
         )}
       </div>

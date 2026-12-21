@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 import {
   acceleratorsConflict,
+  extendsModifierChord,
   formatAcceleratorForDisplay,
   HotkeyStateMachine,
   isElectronGlobalShortcutCompatible,
   KEY_CODES,
   parseAccelerator,
+  RepeatGate,
+  toElectronAccelerator,
+  type KeyEventInput,
 } from '../src/shared/hotkeys';
 
 describe('accelerator parsing & display formatting', () => {
@@ -396,5 +400,423 @@ describe('HotkeyStateMachine — modifier + key combinations', () => {
     expect(toggleSm.handleKeyDown({ ...baseModifiers, keycode: KEY_CODES.Space, timestampMs: 500 })).toEqual({
       type: 'stop',
     });
+  });
+});
+
+describe('RepeatGate', () => {
+  it('lets only the first press of an auto-repeat stream through', () => {
+    const gate = new RepeatGate();
+    expect(gate.press(0)).toBe(true);
+    expect(gate.press(658)).toBe(false);
+    let now = 658;
+    for (let i = 0; i < 10; i += 1) {
+      now += 40;
+      expect(gate.press(now)).toBe(false);
+    }
+    gate.release();
+    expect(gate.press(now + 300)).toBe(true);
+  });
+
+  it('heals without key-up after a quiet period and ignores a release inside the repeat stream', () => {
+    const gate = new RepeatGate();
+    const results: boolean[] = [];
+    for (let now = 0; now <= 1600; now += now === 0 ? 658 : 40) {
+      results.push(gate.press(now));
+    }
+    expect(results[0]).toBe(true);
+    expect(results.slice(1).every((fresh) => !fresh)).toBe(true);
+    const last = 658 + Math.floor((1600 - 658) / 40) * 40;
+    expect(gate.press(last + 1200)).toBe(true);
+
+    const other = new RepeatGate();
+    other.press(0);
+    other.press(658);
+    other.release();
+    expect(other.press(698)).toBe(false);
+  });
+});
+
+describe('HotkeyStateMachine — key auto-repeat', () => {
+  const combo = { ctrlKey: true, altKey: false, shiftKey: true, metaKey: false, keycode: KEY_CODES.Space };
+
+  it('never stops a toggle take on repeated key-downs', () => {
+    const sm = new HotkeyStateMachine('CommandOrControl+Shift+Space', 'toggle', 'linux');
+    expect(sm.handleKeyDown({ ...combo, timestampMs: 0 })).toEqual({ type: 'start', locked: true });
+    expect(sm.handleKeyDown({ ...combo, timestampMs: 658, repeat: true })).toBeNull();
+    expect(sm.handleKeyDown({ ...combo, timestampMs: 698, repeat: true })).toBeNull();
+    expect(sm.getState()).toBe('locked');
+  });
+
+  it('ignores repeats while a hybrid take is locked', () => {
+    const sm = new HotkeyStateMachine('CommandOrControl+Shift+Space', 'hybrid', 'linux');
+    sm.setExternalLocked(true);
+    expect(sm.handleKeyDown({ ...combo, timestampMs: 700, repeat: true })).toBeNull();
+    expect(sm.getState()).toBe('locked');
+  });
+
+  it('does not restart an idle modifier-only chord on a repeated modifier key-down', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'hold', 'linux');
+    const mods = { ctrlKey: true, altKey: false, shiftKey: false, metaKey: false };
+    expect(sm.handleKeyDown({ ...mods, keycode: KEY_CODES.Ctrl, timestampMs: 0 })).toBeNull();
+    expect(sm.handleKeyDown({ ...mods, keycode: KEY_CODES.Alt, timestampMs: 30 })).toEqual({
+      type: 'start',
+      locked: false,
+    });
+    sm.forceIdle();
+    expect(
+      sm.handleKeyDown({ ...mods, altKey: true, keycode: KEY_CODES.Alt, timestampMs: 688, repeat: true }),
+    ).toBeNull();
+    expect(sm.getState()).toBe('idle');
+  });
+});
+
+describe('HotkeyStateMachine — pointer activity', () => {
+  const key = (keycode: number, mods: Partial<KeyEventInput>, timestampMs: number): KeyEventInput => ({
+    keycode,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    timestampMs,
+    ...mods,
+  });
+
+  it('cancels a hybrid Ctrl+Shift chord and stays quiet until the modifiers are released', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Shift', 'hybrid', 'linux');
+    expect(sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0))).toBeNull();
+    expect(sm.handleKeyDown(key(KEY_CODES.Shift, { ctrlKey: true }, 30))).toEqual({
+      type: 'start',
+      locked: false,
+    });
+    expect(sm.handlePointerActivity()).toEqual({ type: 'cancel' });
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyUp(key(KEY_CODES.Shift, { ctrlKey: true }, 200))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, {}, 220))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+
+    expect(sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 1000))).toBeNull();
+    expect(sm.handleKeyDown(key(KEY_CODES.Shift, { ctrlKey: true }, 1030))).toEqual({
+      type: 'start',
+      locked: false,
+    });
+  });
+
+  it('turns the later release of a cancelled hold chord into nothing', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'hold', 'linux');
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 30))).toEqual({
+      type: 'start',
+      locked: false,
+    });
+    expect(sm.handlePointerActivity()).toEqual({ type: 'cancel' });
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyUp(key(KEY_CODES.Alt, { ctrlKey: true }, 900))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, {}, 920))).toBeNull();
+  });
+
+  it('keeps the chord suppressed after a click until a required modifier is released', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'hold', 'linux');
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 30))).toEqual({
+      type: 'start',
+      locked: false,
+    });
+    expect(sm.handlePointerActivity()).toEqual({ type: 'cancel' });
+    expect(sm.handleKeyDown(key(KEY_CODES.AltRight, { ctrlKey: true, altKey: true }, 200))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('drops a pending toggle start', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'toggle', 'linux');
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 30))).toBeNull();
+    expect(sm.handlePointerActivity()).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Alt, { ctrlKey: true }, 200))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, {}, 220))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('keeps a locked take running when the stop chord is mixed with a click', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'hybrid', 'linux');
+    sm.setExternalLocked(true);
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 30))).toBeNull();
+    expect(sm.handlePointerActivity()).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Alt, { ctrlKey: true }, 200))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, {}, 220))).toBeNull();
+    expect(sm.getState()).toBe('locked');
+
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 1000));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 1030))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Alt, { ctrlKey: true }, 1100))).toEqual({ type: 'stop' });
+  });
+
+  it('changes nothing when no chord is armed', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Alt', 'hybrid', 'linux');
+    expect(sm.handlePointerActivity()).toBeNull();
+    sm.handleKeyDown(key(KEY_CODES.Ctrl, {}, 0));
+    expect(sm.handleKeyDown(key(KEY_CODES.Alt, { ctrlKey: true }, 30))).toEqual({
+      type: 'start',
+      locked: false,
+    });
+  });
+
+  it('ignores pointer activity for a standard shortcut', () => {
+    const sm = new HotkeyStateMachine('Ctrl+Shift+Space', 'hybrid', 'linux');
+    expect(
+      sm.handleKeyDown(key(KEY_CODES.Space, { ctrlKey: true, shiftKey: true }, 0)),
+    ).toEqual({ type: 'start', locked: false });
+    expect(sm.handlePointerActivity()).toBeNull();
+    expect(sm.getState()).toBe('holding');
+  });
+});
+
+describe('shortcut helpers', () => {
+  it('detects one-time shortcuts that extend a modifier-only chord', () => {
+    expect(extendsModifierChord('Ctrl+Alt+P', 'Ctrl+Alt')).toBe(true);
+    expect(extendsModifierChord('Ctrl+F7', 'Ctrl+Alt')).toBe(false);
+    expect(extendsModifierChord('Ctrl+Alt+Shift+P', 'Ctrl+Alt')).toBe(true);
+    expect(extendsModifierChord('Ctrl+Alt+P', 'Ctrl+Alt+Space')).toBe(false);
+    expect(extendsModifierChord('Ctrl+Alt', 'Ctrl+Alt')).toBe(false);
+  });
+
+  it('translates stored key names to the spelling Electron registers', () => {
+    expect(toElectronAccelerator('Ctrl+Alt+ArrowUp')).toBe('Ctrl+Alt+Up');
+    expect(toElectronAccelerator('Ctrl+Shift+Semicolon')).toBe('Ctrl+Shift+;');
+    expect(toElectronAccelerator('Alt+Backquote')).toBe('Alt+`');
+    expect(toElectronAccelerator('Ctrl+Alt+M')).toBe('Ctrl+Alt+M');
+    expect(toElectronAccelerator('F5')).toBe('F5');
+    expect(toElectronAccelerator('CommandOrControl+Shift+Space', 'linux')).toBe('Ctrl+Shift+Space');
+    expect(toElectronAccelerator('CommandOrControl+Shift+Space', 'darwin')).toBe('Shift+Super+Space');
+    expect(toElectronAccelerator('Ctrl+Alt')).toBeNull();
+    expect(toElectronAccelerator('A+B')).toBeNull();
+    expect(toElectronAccelerator('')).toBeNull();
+    expect(isElectronGlobalShortcutCompatible('Ctrl+Alt+ArrowUp')).toBe(true);
+
+    const allowed = new Set([
+      ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',
+      ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
+      'Up', 'Down', 'Left', 'Right', 'Space', 'Tab', 'Enter', 'Escape', 'Backspace', 'Delete',
+      'Insert', 'Home', 'End', 'PageUp', 'PageDown', 'CapsLock',
+      ';', '=', ',', '-', '.', '/', '`', '[', '\\', ']', "'",
+    ]);
+    const modifierNames = ['Ctrl', 'CtrlRight', 'Alt', 'AltRight', 'Shift', 'ShiftRight', 'Meta', 'MetaRight'];
+    for (const name of Object.keys(KEY_CODES)) {
+      if (modifierNames.includes(name)) continue;
+      const translated = toElectronAccelerator(`Ctrl+Alt+${name}`);
+      expect(translated, name).not.toBeNull();
+      const token = translated!.slice('Ctrl+Alt+'.length);
+      expect(allowed.has(token), `${name} -> ${token}`).toBe(true);
+    }
+  });
+});
+
+describe('solo Right Ctrl', () => {
+  const key = (
+    keycode: number,
+    timestampMs: number,
+    mods: Partial<KeyEventInput> = {},
+  ): KeyEventInput => ({
+    keycode,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    timestampMs,
+    ...mods,
+  });
+  const down = (at: number, mods: Partial<KeyEventInput> = {}) =>
+    key(KEY_CODES.CtrlRight, at, { ctrlKey: true, ...mods });
+  const up = (at: number, mods: Partial<KeyEventInput> = {}) => key(KEY_CODES.CtrlRight, at, mods);
+
+  it('starts on press and stops on release in hold mode', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.getState()).toBe('holding');
+    expect(sm.handleKeyUp(up(900))).toEqual({ type: 'stop' });
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('locks on a hybrid tap, stops on the next tap and stops a long hold on release', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'linux', 260);
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyUp(up(120))).toEqual({ type: 'lock' });
+    expect(sm.getState()).toBe('locked');
+    expect(sm.handleKeyDown(down(2000))).toBeNull();
+    expect(sm.handleKeyUp(up(2080))).toEqual({ type: 'stop' });
+    expect(sm.getState()).toBe('idle');
+
+    expect(sm.handleKeyDown(down(4000))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyUp(up(4400))).toEqual({ type: 'stop' });
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('starts a toggle take on release and stops it on the next release', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'toggle', 'linux');
+    expect(sm.handleKeyDown(down(0))).toBeNull();
+    expect(sm.handleKeyUp(up(80))).toEqual({ type: 'start', locked: true });
+    expect(sm.getState()).toBe('locked');
+    expect(sm.handleKeyDown(down(3000))).toBeNull();
+    expect(sm.handleKeyUp(up(3080))).toEqual({ type: 'stop' });
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('cancels for Right Ctrl + C and starts again on the next solo press', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyDown(key(KEY_CODES.C, 40, { ctrlKey: true }))).toEqual({ type: 'cancel' });
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyUp(key(KEY_CODES.C, 90, { ctrlKey: true }))).toBeNull();
+    expect(sm.handleKeyDown(down(400))).toBeNull();
+    expect(sm.handleKeyUp(up(500))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyDown(down(1000))).toEqual({ type: 'start', locked: false });
+  });
+
+  it('keeps a locked take running for Right Ctrl + C', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'linux');
+    sm.setExternalLocked(true);
+    expect(sm.handleKeyDown(down(0))).toBeNull();
+    expect(sm.handleKeyDown(key(KEY_CODES.C, 40, { ctrlKey: true }))).toBeNull();
+    expect(sm.handleKeyUp(up(120))).toBeNull();
+    expect(sm.getState()).toBe('locked');
+    expect(sm.handleKeyDown(down(1000))).toBeNull();
+    expect(sm.handleKeyUp(up(1080))).toEqual({ type: 'stop' });
+  });
+
+  it.each(['hybrid', 'hold', 'toggle'] as const)(
+    'ignores Left Ctrl on its own in %s mode',
+    (mode) => {
+      const sm = new HotkeyStateMachine('CtrlRight', mode, 'linux');
+      expect(sm.handleKeyDown(key(KEY_CODES.Ctrl, 0, { ctrlKey: true }))).toBeNull();
+      expect(sm.handleKeyDown(key(KEY_CODES.Ctrl, 700, { ctrlKey: true, repeat: true }))).toBeNull();
+      expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, 900))).toBeNull();
+      expect(sm.getState()).toBe('idle');
+    },
+  );
+
+  it('does not start while Shift is held and works again after release', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(key(KEY_CODES.Shift, 0, { shiftKey: true }))).toBeNull();
+    expect(sm.handleKeyDown(down(50, { shiftKey: true }))).toBeNull();
+    expect(sm.handleKeyUp(up(300, { shiftKey: true }))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Shift, 350))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyDown(down(1000))).toEqual({ type: 'start', locked: false });
+  });
+
+  it('cancels when Shift joins a held solo key', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyDown(key(KEY_CODES.Shift, 60, { ctrlKey: true, shiftKey: true }))).toEqual({
+      type: 'cancel',
+    });
+    expect(sm.handleKeyUp(up(200, { shiftKey: true }))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('ignores auto-repeat for as long as the key is held', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'win32', 260);
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    for (let at = 500; at <= 2000; at += 30) {
+      expect(sm.handleKeyDown(down(at)), `repeat at ${at}`).toBeNull();
+    }
+    expect(sm.getState()).toBe('holding');
+    expect(sm.handleKeyUp(up(2010))).toEqual({ type: 'stop' });
+  });
+
+  it('starts again after a missed key-up', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyDown(down(500))).toBeNull();
+    expect(sm.handleKeyDown(down(2000))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyUp(up(2200))).toEqual({ type: 'stop' });
+  });
+
+  it('does not carry a cancelled press over a missed key-up', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyDown(key(KEY_CODES.C, 40, { ctrlKey: true }))).toEqual({ type: 'cancel' });
+    expect(sm.handleKeyDown(down(1600))).toEqual({ type: 'start', locked: false });
+  });
+
+  it('cancels with Escape while locked or held', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyUp(up(100))).toEqual({ type: 'lock' });
+    expect(sm.handleKeyDown(key(KEY_CODES.Escape, 900))).toEqual({ type: 'cancel' });
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyDown(key(KEY_CODES.Escape, 1000))).toBeNull();
+
+    expect(sm.handleKeyDown(down(2000))).toEqual({ type: 'start', locked: false });
+    expect(sm.handleKeyDown(key(KEY_CODES.Escape, 2400, { ctrlKey: true }))).toEqual({
+      type: 'cancel',
+    });
+    expect(sm.handleKeyUp(up(2500))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+  });
+
+  it('ignores a synthetic Windows AltGr', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hybrid', 'win32');
+    expect(sm.handleKeyDown(key(KEY_CODES.Ctrl, 1000, { ctrlKey: true }))).toBeNull();
+    const altGr = key(KEY_CODES.AltRight, 1002, { ctrlKey: true, altKey: true });
+    expect(sm.handleKeyDown(altGr)).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.AltRight, 1100, { ctrlKey: true }))).toBeNull();
+    expect(sm.handleKeyUp(key(KEY_CODES.Ctrl, 1101))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyDown(down(2000))).toEqual({ type: 'start', locked: false });
+  });
+
+  it('cancels on pointer activity and ignores the release', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    expect(sm.handlePointerActivity()).toEqual({ type: 'cancel' });
+    expect(sm.handleKeyUp(up(300))).toBeNull();
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyDown(down(1000))).toEqual({ type: 'start', locked: false });
+  });
+
+  it('suppresses an abandoned chord only while the solo key is down', () => {
+    const sm = new HotkeyStateMachine('CtrlRight', 'hold', 'linux');
+    sm.suppressCurrentChord();
+    expect(sm.handleKeyDown(down(0))).toEqual({ type: 'start', locked: false });
+    sm.suppressCurrentChord();
+    expect(sm.getState()).toBe('idle');
+    expect(sm.handleKeyUp(up(200))).toBeNull();
+  });
+
+  it('parses only the lone solo tokens', () => {
+    const parsed = parseAccelerator('CtrlRight', 'linux');
+    expect(parsed?.soloKey).toBe(true);
+    expect(parsed?.isModifierOnly).toBe(true);
+    expect(parsed?.keyCode).toBe(3613);
+    expect(parsed?.keyName).toBe('CtrlRight');
+    expect([...(parsed?.modifiers ?? [])]).toEqual(['ctrl']);
+    expect(parseAccelerator('ctrlright')?.keyCode).toBe(KEY_CODES.CtrlRight);
+    expect(parseAccelerator('AltRight', 'darwin')?.keyCode).toBe(3640);
+    expect(parseAccelerator('MetaRight', 'darwin')?.keyCode).toBe(3676);
+    expect(parseAccelerator('CtrlRight+A')).toBeNull();
+    expect(parseAccelerator('Shift+CtrlRight')).toBeNull();
+    expect(parseAccelerator('CtrlRight+AltRight')).toBeNull();
+    expect(parseAccelerator('ShiftRight')).toBeNull();
+    expect(parseAccelerator('Ctrl+Alt')?.soloKey).toBeUndefined();
+    expect(acceleratorsConflict('CtrlRight', 'Ctrl+Alt')).toBe(false);
+    expect(acceleratorsConflict('CtrlRight', 'ctrlright')).toBe(true);
+    expect(toElectronAccelerator('CtrlRight')).toBeNull();
+  });
+
+  it('names the solo keys in the interface language', () => {
+    expect(formatAcceleratorForDisplay('CtrlRight', 'win32', 'tr')).toBe('Sağ Ctrl');
+    expect(formatAcceleratorForDisplay('CtrlRight', 'win32', 'en')).toBe('Right Ctrl');
+    expect(formatAcceleratorForDisplay('CtrlRight', 'linux')).toBe('Sağ Ctrl');
+    expect(formatAcceleratorForDisplay('CtrlRight', 'darwin', 'tr')).toBe('Sağ ⌃');
+    expect(formatAcceleratorForDisplay('AltRight', 'darwin', 'en')).toBe('Right ⌥');
+    expect(formatAcceleratorForDisplay('AltRight', 'darwin', 'tr')).toBe('Sağ ⌥');
+    expect(formatAcceleratorForDisplay('MetaRight', 'darwin', 'en')).toBe('Right ⌘');
+    expect(formatAcceleratorForDisplay('MetaRight', 'darwin', 'tr')).toBe('Sağ ⌘');
+    expect(formatAcceleratorForDisplay('Ctrl+Alt', 'linux', 'en')).toBe('Ctrl + Alt');
+    expect(formatAcceleratorForDisplay('CommandOrControl+Shift+Space', 'darwin', 'en')).toBe(
+      '⌘ ⇧ Space',
+    );
   });
 });

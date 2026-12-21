@@ -3,8 +3,9 @@ import { vocabulary, structurePrompt, lostNames, protectTranslation } from '../c
 import type { AppSettings } from '../../shared/types';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
-import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
+import { TRANSLATOR, type ReviewNote, type TranslationInfo } from '../../shared/types';
 import { translateSource } from './translation';
+import { progressReporter } from './progress';
 import { availableParallelism } from 'node:os';
 import { parentPort, workerData } from 'node:worker_threads';
 import fs from 'node:fs/promises';
@@ -27,7 +28,10 @@ import type {
   SpokenLanguage,
   WhisperModelId,
 } from '../../shared/types';
-import { isKnownWhisperSilenceHallucination } from '../cleanup/hallucinations';
+import {
+  isKnownWhisperSilenceHallucination,
+  stripHallucinatedEdges,
+} from '../cleanup/hallucinations';
 import {
   buildCleanupChatMessages,
   deterministicSmartCleanup,
@@ -118,7 +122,8 @@ let activeLlmCacheDir: string | null = null;
 let activeLlmPipeline: TextGenerationPipeline | null = null;
 
 let translator: TranslationPipeline | undefined;
-async function loadTranslator(root: string, report?: (evt: DownloadProgressEvent) => void) {
+type ProgressCallback = ReturnType<typeof progressReporter>;
+async function loadTranslator(root: string, report?: ProgressCallback) {
   if (translator && !report) return translator;
   const previous = env.allowRemoteModels;
   env.allowRemoteModels = !!report;
@@ -134,15 +139,20 @@ async function loadTranslator(root: string, report?: (evt: DownloadProgressEvent
         intraOpNumThreads: Math.min(4, availableParallelism()),
         interOpNumThreads: 1,
       },
-      progress_callback: report
-        ? (event) => report({ ...event, modelId: TRANSLATOR } as DownloadProgressEvent)
-        : undefined,
+      progress_callback: report,
     });
     translator = model;
     return model;
   } finally {
     env.allowRemoteModels = previous;
   }
+}
+
+function clip(text: string, max = 400) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space >= max - 40 ? cut.slice(0, space).trimEnd() : cut) + '…';
 }
 
 let queue: Promise<void> = Promise.resolve();
@@ -200,7 +210,7 @@ async function ensureWhisperLoaded(
   modelId: WhisperModelId,
   allowDownload: boolean,
   targetCacheDir = cacheDir,
-  onProgress?: (event: DownloadProgressEvent) => void,
+  onProgress?: ProgressCallback,
 ): Promise<AutomaticSpeechRecognitionPipeline> {
   if (
     activeWhisperPipeline &&
@@ -217,45 +227,28 @@ async function ensureWhisperLoaded(
   const prevRemote = env.allowRemoteModels;
   env.allowRemoteModels = allowDownload;
   try {
-    const load = () =>
+    const load = (target: typeof device) =>
       pipeline('automatic-speech-recognition', modelId, {
         local_files_only: !allowDownload,
         cache_dir: targetCacheDir,
         dtype: spec.dtype as never,
-        device,
+        device: target,
         session_options: {
-          ...(device === 'dml'
+          ...(target === 'dml'
             ? { enableMemPattern: false, executionMode: 'sequential' as const }
             : {}),
           intraOpNumThreads: Math.min(8, availableParallelism()),
           interOpNumThreads: 1,
         },
-        progress_callback: onProgress
-          ? (info: {
-              status?: string;
-              file?: string;
-              progress?: number;
-              loaded?: number;
-              total?: number;
-            }) => {
-              onProgress({
-                modelId,
-                status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
-                file: info.file,
-                progress: info.progress,
-                loaded: info.loaded,
-                total: info.total,
-              });
-            }
-          : undefined,
+        progress_callback: onProgress,
       });
     let asr;
     try {
-      asr = await load();
+      asr = await load(device);
     } catch (error) {
       if (device === 'cpu') throw error;
+      asr = await load('cpu');
       device = 'cpu';
-      asr = await load();
     }
     port.postMessage({ type: 'backend', name: device });
     activeWhisperPipeline = asr;
@@ -271,7 +264,7 @@ async function ensureLlmLoaded(
   modelId: CleanupLlmModelId,
   allowDownload: boolean,
   targetCacheDir = cacheDir,
-  onProgress?: (event: DownloadProgressEvent) => void,
+  onProgress?: ProgressCallback,
 ): Promise<TextGenerationPipeline> {
   if (
     activeLlmPipeline &&
@@ -293,24 +286,7 @@ async function ensureLlmLoaded(
       cache_dir: targetCacheDir,
       dtype: spec.dtype as never,
       device: 'cpu',
-      progress_callback: onProgress
-        ? (info: {
-            status?: string;
-            file?: string;
-            progress?: number;
-            loaded?: number;
-            total?: number;
-          }) => {
-            onProgress({
-              modelId,
-              status: (info.status as DownloadProgressEvent['status']) ?? 'progress',
-              file: info.file,
-              progress: info.progress,
-              loaded: info.loaded,
-              total: info.total,
-            });
-          }
-        : undefined,
+      progress_callback: onProgress,
     });
     activeLlmPipeline = generator;
     activeLlmId = modelId;
@@ -336,7 +312,7 @@ async function runLlmPolish(
       messages[0],
       messages[messages.length - 1],
     ]);
-    const result = validateCleanedOutputWithMeta(reply, draftText);
+    const result = validateCleanedOutputWithMeta(reply, draftText, mode);
     return { text: result.text, usedLlm: result.accepted };
   }
   if (wordCount < 2 || draftText.length > 700) {
@@ -363,25 +339,10 @@ async function runLlmPolish(
     reply = generated;
   }
 
-  const validated = validateCleanedOutputWithMeta(reply, draftText);
+  const validated = validateCleanedOutputWithMeta(reply, draftText, mode);
   return {
     text: validated.text,
     usedLlm: validated.accepted,
-  };
-}
-
-function createThrottledReporter(modelId: ModelId) {
-  let lastSentAt = 0;
-  let lastProgress = -1;
-  return (evt: DownloadProgressEvent) => {
-    const now = Date.now();
-    const rounded = typeof evt.progress === 'number' ? Math.floor(evt.progress) : -1;
-    if (evt.status === 'progress' && now - lastSentAt < 100 && rounded === lastProgress) {
-      return;
-    }
-    lastSentAt = now;
-    lastProgress = rounded;
-    port.postMessage({ type: 'download-progress', event: evt });
   };
 }
 
@@ -397,7 +358,12 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     }
 
     case 'download-model': {
-      const report = createThrottledReporter(msg.modelId);
+      const report = progressReporter(
+        msg.modelId,
+        (event) => port.postMessage({ type: 'download-progress', event }),
+        Date.now,
+        () => port.postMessage({ type: 'download-activity' }),
+      );
       try {
         if (msg.modelId === TRANSLATOR) await loadTranslator(cacheDir, report);
         else if (isWhisperModel(msg.modelId)) {
@@ -458,6 +424,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     case 'transcribe-and-clean': {
       const startedAt = Date.now();
       const info: TranslationInfo = {};
+      const notes: ReviewNote[] = [];
       const fromAudio = msg.type === 'transcribe-and-clean';
       const useSource =
         msg.mode === 'tr-to-en' && msg.translation === 'source' && !!msg.translationCacheDir;
@@ -496,28 +463,40 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           output = await run();
         } catch (error) {
           if (device === 'cpu') throw error;
+          const previous = device;
           device = 'cpu';
           await disposeWhisper();
-          output = await run();
+          try {
+            output = await run();
+          } catch (again) {
+            device = previous;
+            await disposeWhisper();
+            throw again;
+          }
         }
-        const raw = ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim();
+        const raw = stripHallucinatedEdges(
+          ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim(),
+        );
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
-      let rawWhisperText = [fromAudio ? msg.prefix : '', await recognize(useSource)]
-        .filter(Boolean)
-        .join(' ');
+      // Direct decoding cannot reuse a Turkish prefix: the caller decodes the whole take again.
+      const reusable = !(fromAudio && msg.prefix && msg.translation === 'source');
+      let rawWhisperText =
+        useSource || reusable
+          ? [fromAudio ? msg.prefix : '', await recognize(useSource)].filter(Boolean).join(' ')
+          : '';
       let draft = rawWhisperText;
       if (draft && useSource && msg.translationCacheDir) {
-        const source = processText
-          ? vocabulary(
-              deterministicSmartCleanup(draft, {
+        const source = vocabulary(
+          processText
+            ? deterministicSmartCleanup(draft, {
                 targetLanguage: 'turkish',
                 selfCorrections: msg.selfCorrections,
-              }),
-              msg.terms,
-              msg.technical,
-            )
-          : draft;
+              })
+            : draft,
+          msg.terms,
+          processText && msg.technical,
+        );
         try {
           const model = await loadTranslator(msg.translationCacheDir);
           draft = await translateSource(
@@ -532,8 +511,14 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
                 },
                 msg.terms,
               ),
-            () => {
+            (note) => {
               info.needsReview = true;
+              if (notes.length < 6)
+                notes.push({
+                  reason: note.reason,
+                  source: clip(note.source),
+                  output: clip(note.output),
+                });
             },
           );
           info.correctedSource = source;
@@ -541,14 +526,16 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           if (!fromAudio) throw error;
           // A missing or damaged optional model must never paste Turkish into an English prompt.
           info.directFallback = true;
-          rawWhisperText = draft = await recognize(false);
+          delete info.needsReview;
+          rawWhisperText = draft = reusable ? await recognize(false) : '';
         }
       }
+      // The Turkish source already applied the spoken commands and corrections.
       const stage1Text = processText
         ? deterministicSmartCleanup(draft, {
             targetLanguage,
             tone: msg.tone,
-            selfCorrections: msg.selfCorrections,
+            selfCorrections: info.correctedSource ? false : msg.selfCorrections,
           })
         : draft;
       let finalText = vocabulary(
@@ -556,8 +543,11 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         info.correctedSource ? [] : msg.terms,
         processText && msg.technical !== false,
       );
-      if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms))
+      if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms)) {
         info.needsReview = true;
+        notes.push({ reason: 'name', source: '', output: '' });
+      }
+      if (notes.length && info.correctedSource) info.review = notes;
       let usedLlm = false;
       if (
         msg.cleanupTier === 'rules-and-llm' &&

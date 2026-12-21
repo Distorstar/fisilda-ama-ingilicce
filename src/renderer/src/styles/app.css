@@ -470,6 +470,22 @@ header {
   color: var(--mint);
   background: transparent;
 }
+.processing .mic:disabled {
+  opacity: 1;
+}
+.spinner {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 3px solid currentColor;
+  border-right-color: transparent;
+  animation: mic-spin 0.8s linear infinite;
+}
+@keyframes mic-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .center {
   display: grid;
   justify-items: center;
@@ -518,7 +534,7 @@ input[type='checkbox'] {
 textarea {
   resize: vertical;
   min-height: 90px;
-  height: clamp(94px, calc(100vh - 640px), 380px);
+  height: 96px;
   background: none;
   width: 100%;
   border: 0;
@@ -528,6 +544,12 @@ textarea {
 }
 textarea:focus-visible {
   outline: none;
+}
+#scratchpad-editor {
+  field-sizing: content;
+  height: auto;
+  min-height: clamp(94px, calc(100vh - 640px), 380px);
+  max-height: min(46vh, 420px);
 }
 ::placeholder {
   color: #919fae;
@@ -694,9 +716,10 @@ details form {
     padding: 14px 17px;
     gap: 6px;
   }
-  textarea {
-    min-height: 68px;
-    height: 78px;
+  #scratchpad-editor {
+    height: auto;
+    min-height: 78px;
+    max-height: 40vh;
   }
   .editor-bottom {
     padding-top: 10px;
@@ -793,6 +816,18 @@ details form {
   .profile-bar {
     gap: 10px;
   }
+}
+.setup ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.setup p {
+  flex: 1;
+  min-width: 170px;
+  color: var(--warning);
 }
 .retry textarea {
   border: 1px solid var(--line);

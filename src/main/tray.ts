@@ -289,10 +289,15 @@ export class AppTray {
     const t = textFor(settings.uiLanguage);
     const isListening = phase === 'listening';
     const isProcessing = phase === 'processing';
-    const hotkeyDisplay = formatAcceleratorForDisplay(settings.hotkey, process.platform);
+    const hotkeyDisplay = formatAcceleratorForDisplay(
+      settings.hotkey,
+      process.platform,
+      settings.uiLanguage,
+    );
     const modeSwitchDisplay = formatAcceleratorForDisplay(
       settings.modeSwitchHotkey,
       process.platform,
+      settings.uiLanguage,
     );
 
     try {

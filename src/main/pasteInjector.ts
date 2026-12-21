@@ -1,11 +1,16 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { clipboard } from 'electron';
+import { ClipboardItem, clipboard } from 'electron';
 import { KEY_CODES } from '../shared/hotkeys';
 import type { AppSettings } from '../shared/types';
 import { detectDisplayServer } from './permissions';
 
 const execFileAsync = promisify(execFile);
+
+type ClipboardSnapshot = { items: Array<Record<string, Blob | string>>; text: string };
+
+const RESTORABLE = /^(text\/plain|text\/html|text\/rtf|text\/uri-list|image\/[a-z0-9.+-]+)$/;
+const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
 export interface UiohookAdapter {
   active: boolean;
@@ -15,6 +20,42 @@ export interface UiohookAdapter {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// Held in memory only for the restore delay; never logged or written to disk.
+async function snapshotClipboard(): Promise<ClipboardSnapshot> {
+  const text = await clipboard.readText();
+  if (typeof clipboard.read !== 'function') return { items: [], text };
+  try {
+    const items: ClipboardSnapshot['items'] = [];
+    let size = 0;
+    for (const item of await clipboard.read()) {
+      const record: Record<string, Blob | string> = {};
+      for (const type of item.types) {
+        if (!RESTORABLE.test(type)) continue;
+        const value = await item.getType(type);
+        if (!('size' in value)) continue;
+        size += value.size;
+        if (size > MAX_SNAPSHOT_BYTES) return { items: [], text };
+        record[type] = value;
+      }
+      if (Object.keys(record).length) items.push(record);
+    }
+    return { items, text };
+  } catch {
+    return { items: [], text };
+  }
+}
+
+async function restoreClipboard(snapshot: ClipboardSnapshot): Promise<void> {
+  if (snapshot.items.length) {
+    try {
+      await clipboard.write(snapshot.items.map((record) => new ClipboardItem(record)));
+    } catch {
+      await clipboard.writeText(snapshot.text);
+    }
+  } else if (snapshot.text) await clipboard.writeText(snapshot.text);
+  else clipboard.clear();
 }
 
 async function waitForModifierRelease(adapter: UiohookAdapter, maxWaitMs = 280): Promise<void> {
@@ -130,8 +171,8 @@ export async function deliverText(
 ): Promise<{ pasted: boolean; method: string }> {
   const fallback = { pasted: false, method: 'studio-scratchpad' };
   if (!active() || !(await focused()) || !active()) return fallback;
-  const previousClipboard =
-    settings.restoreClipboard && settings.autoPaste ? await clipboard.readText() : '';
+  const previous =
+    settings.restoreClipboard && settings.autoPaste ? await snapshotClipboard() : null;
   if (!active()) return fallback;
   await clipboard.writeText(text);
   const safeToPaste = async () =>
@@ -185,9 +226,9 @@ export async function deliverText(
     result = await runFallbackPaste(displayServer, safeToPaste, settings.pasteMethod);
   }
 
-  if (settings.restoreClipboard && result.pasted) {
+  if (previous && result.pasted) {
     await delay(settings.restoreDelay);
-    if ((await clipboard.readText()) === text) await clipboard.writeText(previousClipboard);
+    if ((await clipboard.readText()) === text) await restoreClipboard(previous);
   }
 
   return result;
