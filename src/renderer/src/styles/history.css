@@ -1,0 +1,18 @@
+.day {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.badge.review {
+  background: #3a2f1f;
+  color: var(--warning);
+}
+.history-added {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}

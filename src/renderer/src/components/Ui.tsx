@@ -42,7 +42,15 @@ export function Icon({ name }: { name: keyof typeof paths }) {
   );
 }
 
-export function Copy({ text, primary = false }: { text: string; primary?: boolean }) {
+export function Copy({
+  text,
+  primary = false,
+  label,
+}: {
+  text: string;
+  primary?: boolean;
+  label?: string;
+}) {
   const t = useText();
   const [copied, setCopied] = useState<string | null>(null);
   const done = copied === text;
@@ -57,7 +65,9 @@ export function Copy({ text, primary = false }: { text: string; primary?: boolea
       }}
     >
       <Icon name={done ? 'check' : 'copy'} />
-      <span aria-live="polite">{done ? t('Kopyalandı', 'Copied') : t('Kopyala', 'Copy')}</span>
+      <span aria-live="polite">
+        {done ? t('Kopyalandı', 'Copied') : (label ?? t('Kopyala', 'Copy'))}
+      </span>
     </button>
   );
 }

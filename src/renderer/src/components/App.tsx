@@ -408,10 +408,8 @@ export function App() {
               <HistoryList
                 entries={history}
                 save={settings.saveHistory}
-                insert={(text) => {
-                  setDraft((prev) => appendTake(prev, text, true));
-                  setActive('dictate');
-                }}
+                insert={(text) => setDraft((prev) => appendTake(prev, text, true))}
+                openStudio={() => setActive('dictate')}
                 remove={async (id) => {
                   await api.deleteHistoryItem(id);
                   if (result?.entry?.id === id) setResult(null);
