@@ -450,14 +450,16 @@ function resolveWeakCorrections(text: string): string {
   return current;
 }
 
-function stripFillers(text: string, allowCorrections: boolean): string {
-  let out = text;
+// A filler that opens the text or a sentence takes its own comma with it, so the sentence
+// break survives and the tone still sees the request: "Um, fix it." -> "Fix it."
+const OPENING_FILLERS =
+  /(^|[.!?]\s+)(?:(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+|[Iı]ı+|e{3,}|ö{3,}|m{3,})(?:\s*(?:,|\.{3}|…))?\s+)+(?=\S)/giu;
+// English only, and only with a comma: Turkish "er" is a word ("er ya da geç"), "ER" an acronym.
+const OPENING_ER = /(^|[.!?]\s+)[Ee]r\s*(?:,|\.{3}|…)\s*(?=\S)/gu;
 
-  // A filler that opens a sentence takes its own comma with it, so the sentence break survives
-  out = out.replace(
-    /([.!?])\s+(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+|[Iı]ı+|e{3,}|ö{3,}|m{3,})\s*,?\s+(?=\S)/giu,
-    '$1 ',
-  );
+function stripFillers(text: string, allowCorrections: boolean, english: boolean): string {
+  let out = text.replace(OPENING_FILLERS, '$1');
+  if (english) out = out.replace(OPENING_ER, '$1').replace(OPENING_FILLERS, '$1');
 
   // Strip English & international hesitation fillers (requires err+ with 2+ r's so Turkish "er" is preserved)
   out = out.replace(
@@ -477,8 +479,8 @@ function stripFillers(text: string, allowCorrections: boolean): string {
   if (allowCorrections) out = out.replace(/(?:,\s*|\s+)\bI mean\b\s*([.!?]*)$/iu, '$1');
 
   // Strip leading/comma-isolated Turkish "yani" and "hani"
-  out = out.replace(/^(?:yani|hani)[,\s]+/iu, '');
-  out = out.replace(/([.!?]\s+)(?:yani|hani)[,\s]+/giu, '$1');
+  out = out.replace(/^(?:(?:yani|hani)[,\s]+)+/iu, '');
+  out = out.replace(/([.!?]\s+)(?:(?:yani|hani)[,\s]+)+/giu, '$1');
   out = out.replace(
     /,\s*(?:yani|hani)(?=\s*,|[\s.!?]|$)/giu,
     (m: string, offset: number, whole: string) =>
@@ -672,7 +674,11 @@ function cleanParagraph(rawText: string, options: CleanupOptions): string {
     options.selfCorrections === false
       ? maskNonTerminalPeriods(trimmed)
       : resolveSelfCorrections(trimmed);
-  out = stripFillers(out, options.selfCorrections !== false);
+  out = stripFillers(
+    out,
+    options.selfCorrections !== false,
+    options.targetLanguage === 'english',
+  );
   out = collapseStutters(out, options.targetLanguage !== 'english');
   out = normalizeTechTerms(out);
   // A masked period that a stripped filler left at the end closes the text, so the tone sees it

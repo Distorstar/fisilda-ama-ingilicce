@@ -201,6 +201,22 @@ describe('Turkish-first translation', () => {
     ['Hiç değilse testleri çalıştır.', 'At the very least, run the tests.'],
     ['Hiç değilse bir örnek ver.', 'At least give an example.'],
     ['Hiç değilse README dosyasını güncelle.', 'At least update the README file.'],
+    ['Kodu sildin, değil mi?', "You deleted the code, didn't you?"],
+    ['Kodu sildin, değil mi?', 'You deleted the code, right?'],
+    ['Kodu sildin, değil mi?', "Didn't you delete the code?"],
+    ['Kodu sildin değil mi', 'You deleted the code, right?'],
+    ['Kodu sildin, öyle değil mi?', 'You deleted the code, right?'],
+    ['Kodu sildin, öyle değil mi?', "You deleted the code, isn't that right?"],
+    ['Bu kod doğru değil mi?', "Isn't this code correct?"],
+    ['Bu kod doğru değil mi?', 'This code is correct, right?'],
+    ['Bu doğru değil, değil mi?', "This isn't correct, is it?"],
+    ['Kodu silmedin, değil mi?', "You didn't delete the code, did you?"],
+    ['Python daha kolay değil mi?', "Isn't Python easier?"],
+    ['Senin kodun doğru değil mi?', "Isn't your code correct?"],
+    ['Her şey hazır değil mi?', "Isn't everything ready?"],
+    ['Bu durumda Python daha kolay değil mi?', "In this case, isn't Python easier?"],
+    ['Kodu sildin, değil mi?', "You deleted the code, isn't that the case?"],
+    ['Kodu silme, değil mi?', "Don't delete the code, right?"],
   ])('passes the faithful translation of %s', (source, english) => {
     expect(reviewTranslation(source, english)).toBe(false);
   });
@@ -268,6 +284,14 @@ describe('Turkish-first translation', () => {
     ['Hiç değilse testleri çalıştır.', "At least don't run the tests."],
     ['Hiç değilse testleri çalıştır.', "Don't even run the tests."],
     ['Hiç değilse bir örnek ver.', 'Do not give an example at least.'],
+    ['Bu doğru değil, değil mi?', 'This is correct, right?'],
+    ['Bu doğru değil, değil mi?', "This is correct, isn't it?"],
+    ['Bu doğru değil, değil mi?', "Isn't this correct?"],
+    ['Kodu sildin, değil mi?', "You didn't delete the code, did you?"],
+    ['Dosya boş değil mi kontrol et.', 'Check if the file is empty.'],
+    ['Bu doğru değil, değil mi?', "This is correct, isn't that the case?"],
+    ['Kodu silme, değil mi?', 'Delete the code, right?'],
+    ['Python daha kolay değil mi?', "Isn't Python easier? Don't use it."],
   ])('holds %s -> %s for review', (source, english) => {
     expect(reviewTranslation(source, english)).toBe(true);
   });
@@ -276,6 +300,17 @@ describe('Turkish-first translation', () => {
       'negation-added',
     );
     expect(reviewReason('Hiç değilse bunu silme.', "At least don't delete this.")).toBeUndefined();
+  });
+  it('reads "değil mi" as a tag question, not a negation', () => {
+    expect(reviewReason('Kodu sildin, değil mi?', 'You deleted the code, right?')).toBeUndefined();
+    expect(reviewReason('Bu doğru değil, değil mi?', 'This is correct, right?')).toBe(
+      'negation-lost',
+    );
+    expect(reviewReason('Kodu sildin, değil mi?', "You didn't delete the code, did you?")).toBe(
+      'negation-added',
+    );
+    expect(reviewReason('Python daha kolay değil mi?', "Isn't Python easier?")).toBeUndefined();
+    expect(reviewReason('Kodu silme, değil mi?', 'Delete the code, right?')).toBe('negation-lost');
   });
   it('composes spoken numbers into values', () => {
     expect(quantities('iki yüz elli', 'tr').required).toEqual(['250']);

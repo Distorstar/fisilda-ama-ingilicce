@@ -185,6 +185,13 @@ const mayNegatePattern = new RegExp(
       .source,
   'u',
 );
+// "…, değil mi?" asks for agreement, like "…, right?" or "…, didn't you?": the tag
+// neither needs nor allows a negation, so both sides are checked without it.
+const tagQuestion = /(?<!\p{L})(?:öyle\s+)?değil\s+mi(?=\s*(?:[?.!…]|$))/gu;
+const englishTag =
+  /,?\s*\b[a-z]+n['’]t\s+(?:i|you|we|they|he|she|it|there|that|this)(?:\s+(?:right|so|true|correct|think|the\s+case))?(?=\s*(?:[?.!…]|$))|^(\s*[a-z]+)n['’]t(?=\s+(?:i|you|we|they|he|she|it|there|that|this|these|those|the)\b)/giu;
+// The auxiliary that opens a question ("Isn't Python easier?") asks, it does not negate.
+const askingAuxiliary = /(^\s*|[.!?…]\s*|,\s*)[a-z]+n['’]t\b(?=[^.!?…]*\?)/giu;
 
 export function reviewReason(source: string, english: string): ReviewReason | undefined {
   // A number copied verbatim ("5.000" -> "5.000") is right whatever its locale.
@@ -210,18 +217,22 @@ export function reviewReason(source: string, english: string): ReviewReason | un
   const negates = (text: string) =>
     mustNegatePattern.test(text) ||
     (/\p{L}+m[ae]d[ae]n(?!\p{L})/u.test(text) && !text.includes('önce'));
+  const untagged = lower.replace(tagQuestion, ' ');
+  const clause =
+    untagged === lower ? english : english.replace(englishTag, (_, aux?: string) => aux ?? '');
+  const asked = untagged === lower ? clause : clause.replace(askingAuxiliary, '$1');
   // "Hiç değilse" means "at least": it neither needs nor allows an English negation.
-  const plain = lower.replace(/(?<!\p{L})hiç\s+değilse(?!\p{L})/gu, ' ');
+  const plain = untagged.replace(/(?<!\p{L})hiç\s+değilse(?!\p{L})/gu, ' ');
   const mustNegate = negates(plain);
   if (
     mustNegate &&
     !/\b(?:not|no|never|without|avoid|unless|unchanged|intact|cannot|nothing|none|neither|nor|stop|refrain|untouched)\b|n['’]t\b/i.test(
-      english,
+      clause,
     ) &&
     // "otherwise" renders "değilse" itself, not a prohibition elsewhere in the sentence.
     !(
-      /\b(?:otherwise|else)\b/i.test(english) &&
-      !negates(lower.replace(/(?<!\p{L})değilse(?!\p{L})/gu, ' '))
+      /\b(?:otherwise|else)\b/i.test(clause) &&
+      !negates(plain.replace(/(?<!\p{L})değilse(?!\p{L})/gu, ' '))
     )
   )
     return 'negation-lost';
@@ -233,7 +244,7 @@ export function reviewReason(source: string, english: string): ReviewReason | un
   if (
     !mustNegate &&
     !mayNegatePattern.test(plain) &&
-    /\b(?:do not|never|without|cannot)\b|n['’]t\b/i.test(english)
+    /\b(?:do not|never|without|cannot)\b|n['’]t\b/i.test(asked)
   )
     return 'negation-added';
   // Check high-impact directions, paired actions and common output constraints.

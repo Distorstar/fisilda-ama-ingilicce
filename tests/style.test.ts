@@ -163,6 +163,31 @@ describe('Style and fidelity', () => {
   ])('prompt request %s', (text, want) =>
     expect(clean(text, { ...en, tone: 'prompt' })).toBe(want),
   );
+  it.each([
+    ['formal', 'Um, fix the login bug.', 'Please fix the login bug.'],
+    ['formal', 'Uh, review the API.', 'Please review the API.'],
+    ['formal', 'Er, fix the login bug.', 'Please fix the login bug.'],
+    ['formal', 'Um, uh, fix the login bug.', 'Please fix the login bug.'],
+    ['formal', 'Um... fix the login bug.', 'Please fix the login bug.'],
+    [
+      'formal',
+      'Review the code. Er, fix the login bug.',
+      'Please review the code. Please fix the login bug.',
+    ],
+    ['formal', 'Um, build failed.', 'Build failed.'],
+    ['formal', 'ER, ICU and OR beds are full.', 'ER, ICU and OR beds are full.'],
+    ['casual', 'Um, fix the login bug.', 'Can you fix the login bug?'],
+    ['prompt', 'Uh, could you review the API?', 'Review the API.'],
+  ] as const)('%s tone after a leading filler: %s', (tone, text, want) =>
+    expect(clean(text, { ...en, tone })).toBe(want),
+  );
+  it.each([
+    ['Iıı, testleri çalıştır.', 'Lütfen testleri çalıştırın.'],
+    ['Eee, kodu incele.', 'Lütfen kodu inceleyin.'],
+    ['Er, komutanına rapor verdi.', 'Er, komutanına rapor verdi.'],
+  ])('formal Turkish after a leading filler: %s', (text, want) =>
+    expect(clean(text, { ...tr, tone: 'formal' })).toBe(want),
+  );
   it('tells short statements from requests', () => {
     expect(clean('Build failed.', { ...en, tone: 'formal' })).toBe('Build failed.');
     expect(clean('Test passed.', { ...en, tone: 'casual' })).toBe('Test passed.');
