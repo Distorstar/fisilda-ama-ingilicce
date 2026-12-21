@@ -320,7 +320,7 @@ export function DictateStudio({
     setLevels(null);
   }, [listening]);
   const translating = settings.mode === 'tr-to-en';
-  const hotkey = formatAcceleratorForDisplay(settings.hotkey, caps.platform);
+  const hotkey = formatAcceleratorForDisplay(settings.hotkey, caps.platform, settings.uiLanguage);
   const words = draft.trim() ? draft.trim().split(/\s+/u).length : 0;
   useEffect(() => {
     if (!listening) return;

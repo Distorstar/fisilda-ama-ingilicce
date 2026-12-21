@@ -60,7 +60,8 @@ export function App() {
     settings: t('Ayarlar', 'Settings'),
     profiles: t('Profiller', 'Profiles'),
   };
-  const hotkey = (key: string) => formatAcceleratorForDisplay(key, caps?.platform ?? 'linux');
+  const hotkey = (key: string) =>
+    formatAcceleratorForDisplay(key, caps?.platform ?? 'linux', settings.uiLanguage);
   const whisper = models.find((m) => m.id === settings.whisperModel);
   const ready = !!whisper?.downloaded;
   const listening = phase === 'listening';

@@ -31,7 +31,8 @@ function shortcut(value: unknown, allowChord: boolean): boolean {
   return (
     !!parsed &&
     (parsed.isModifierOnly
-      ? allowChord
+      ? allowChord &&
+        (!parsed.soloKey || parsed.keyName === 'CtrlRight' || process.platform === 'darwin')
       : parsed.modifiers.size > 0 || /^F([1-9]|1[0-2])$/.test(parsed.keyName ?? ''))
   );
 }

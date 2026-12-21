@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { KEY_CODES } from '../src/shared/hotkeys';
-import { DEFAULT_SETTINGS, type AppSettings } from '../src/shared/types';
+import { KEY_CODES, toElectronAccelerator } from '../src/shared/hotkeys';
+import { DEFAULT_SETTINGS, QUICK_KEYS, type AppSettings } from '../src/shared/types';
 import { HotkeyManager } from '../src/main/hotkeyManager';
 
 const shortcuts = vi.hoisted(() => ({
@@ -246,6 +246,87 @@ describe('HotkeyManager', () => {
       vi.advanceTimersByTime(150);
       fire('Ctrl+Alt+M');
       expect(events).toEqual(['action:start:false', 'action:cancel', 'toggle-mode']);
+    });
+  });
+
+  describe('solo Right Ctrl', () => {
+    const rightCtrl = key(KEY_CODES.CtrlRight, { ctrlKey: true });
+    const rightCtrlUp = key(KEY_CODES.CtrlRight);
+
+    it('listens through uIOhook and registers no global shortcut for dictation', () => {
+      const { manager } = createManager({ hotkey: 'CtrlRight' });
+      expect(manager.getDiagnostics().hotkeyBackend).toBe('uiohook');
+      expect(manager.getDiagnostics().hotkeyWarning).toBeUndefined();
+      const others = [
+        DEFAULT_SETTINGS.modeSwitchHotkey,
+        ...QUICK_KEYS.map((k) => DEFAULT_SETTINGS[k]),
+      ]
+        .filter(Boolean)
+        .map((a) => toElectronAccelerator(a));
+      expect(shortcuts.registered.length).toBeGreaterThan(0);
+      expect(shortcuts.registered.every((a) => others.includes(a))).toBe(true);
+    });
+
+    it('reports the missing hook instead of falling back to a global shortcut', () => {
+      const { manager } = createManager({ hotkey: 'CtrlRight' }, false);
+      expect(manager.getDiagnostics().hotkeyBackend).toBe('unavailable');
+      expect(manager.getDiagnostics().hotkeyWarning).toContain('Sağ Ctrl');
+    });
+
+    it('never opens the microphone for Right Ctrl + C typed quickly', () => {
+      const { internals, events } = createManager({ hotkey: 'CtrlRight' });
+      internals.handleUiohookKeyDown(rightCtrl);
+      vi.advanceTimersByTime(50);
+      internals.handleUiohookKeyDown(key(KEY_CODES.C, { ctrlKey: true }));
+      vi.advanceTimersByTime(40);
+      internals.handleUiohookKeyUp(key(KEY_CODES.C, { ctrlKey: true }));
+      vi.advanceTimersByTime(30);
+      internals.handleUiohookKeyUp(rightCtrlUp);
+      vi.advanceTimersByTime(500);
+      expect(events).toEqual([]);
+    });
+
+    it('starts after the settle delay and stops on release in hold mode', () => {
+      const { internals, events } = createManager({ hotkey: 'CtrlRight', triggerMode: 'hold' });
+      internals.handleUiohookKeyDown(rightCtrl);
+      vi.advanceTimersByTime(150);
+      internals.handleUiohookKeyUp(rightCtrlUp);
+      expect(events).toEqual(['action:start:false', 'action:stop']);
+    });
+
+    it('works on the first press after the mode switch was used with Left Ctrl', () => {
+      const { internals, events } = createManager({ hotkey: 'CtrlRight', triggerMode: 'hold' });
+      internals.handleUiohookKeyDown(key(KEY_CODES.Ctrl, { ctrlKey: true }));
+      internals.handleUiohookKeyDown(key(KEY_CODES.Alt, { ctrlKey: true, altKey: true }));
+      internals.handleUiohookKeyDown(key(KEY_CODES.M, { ctrlKey: true, altKey: true }));
+      fire('Ctrl+Alt+M');
+      internals.handleUiohookKeyUp(key(KEY_CODES.M, { ctrlKey: true, altKey: true }));
+      internals.handleUiohookKeyUp(key(KEY_CODES.Alt, { ctrlKey: true }));
+      internals.handleUiohookKeyUp(key(KEY_CODES.Ctrl));
+      vi.advanceTimersByTime(300);
+      internals.handleUiohookKeyDown(rightCtrl);
+      vi.advanceTimersByTime(150);
+      internals.handleUiohookKeyUp(rightCtrlUp);
+      expect(events).toEqual(['toggle-mode', 'action:start:false', 'action:stop']);
+    });
+
+    it('does not start from a key held through processing', () => {
+      const { manager, internals, events } = createManager({
+        hotkey: 'CtrlRight',
+        triggerMode: 'hold',
+      });
+      manager.setBusy(true);
+      internals.handleUiohookKeyDown(rightCtrl);
+      vi.advanceTimersByTime(500);
+      manager.setBusy(false);
+      manager.forceIdle();
+      for (let i = 0; i < 10; i += 1) {
+        internals.handleUiohookKeyDown(rightCtrl);
+        vi.advanceTimersByTime(30);
+      }
+      internals.handleUiohookKeyUp(rightCtrlUp);
+      vi.advanceTimersByTime(300);
+      expect(events).toEqual([]);
     });
   });
 
