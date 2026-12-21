@@ -1,6 +1,7 @@
 import { loginItem } from './startup';
 import { foregroundApp } from './foreground';
 import { effectiveSettings, selectProfile, writingPatch } from '../shared/profiles';
+import { framePrompt } from '../shared/frame';
 import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel } from '../shared/text';
 import { audioSamples, clearedByCommand, Dictation } from './dictation';
@@ -793,10 +794,11 @@ function registerIpcHandlers(): void {
       // Studio recordings stay in the editor, even when the user changes focus.
       let pasteOutcome = { pasted: false, method: 'studio-scratchpad' };
       let focusLost = job.unidentified || (!job.studio && Boolean(mainWindow?.isFocused()));
+      const outgoing = framePrompt(result.finalText, settings);
       if (!result.needsReview && !job.studio && !focusLost) {
         try {
           pasteOutcome = await deliverText(
-            result.finalText,
+            outgoing,
             settings,
             hotkeyManager.getUiohookAdapter(),
             () => recording === job && !mainWindow?.isFocused(),
@@ -811,7 +813,7 @@ function registerIpcHandlers(): void {
         }
       }
       if (recording !== job) return;
-      lastDictationText = result.finalText;
+      lastDictationText = pasteOutcome.method === 'studio-scratchpad' ? result.finalText : outgoing;
       lastNeedsReview = !!result.needsReview;
       let savedEntry: HistoryEntry | undefined;
       let historySaved = true;

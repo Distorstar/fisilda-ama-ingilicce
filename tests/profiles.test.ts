@@ -58,6 +58,31 @@ describe('Per-application settings', () => {
     expect(deleted.profiles).toEqual([email]);
     expect(selectProfile({ ...settings, profileId: 'default' }, 'ChatGPT')).toBeUndefined();
   });
+  it('frames prompts per profile without changing the global frame', () => {
+    const cursor = { ...ai, promptSuffix: 'Do not change unrelated files.' };
+    const framed = readSettings({
+      promptSuffix: 'Please answer in Turkish.',
+      profiles: [cursor, email],
+    });
+    expect(effectiveSettings(framed, cursor).promptSuffix).toBe('Do not change unrelated files.');
+    expect(effectiveSettings(framed, email).promptSuffix).toBe('');
+    expect(effectiveSettings(framed).promptSuffix).toBe('Please answer in Turkish.');
+    expect(framed.promptSuffix).toBe('Please answer in Turkish.');
+    const pinned = readSettings({ profileId: 'ai' }, framed);
+    const edited = readSettings(
+      writingPatch(pinned, { promptPrefix: 'You are a reviewer.', promptSuffix: '' }),
+      pinned,
+    );
+    expect(effectiveSettings(edited)).toMatchObject({
+      promptPrefix: 'You are a reviewer.',
+      promptSuffix: '',
+    });
+    expect(edited.profiles[0]).toMatchObject({
+      promptPrefix: 'You are a reviewer.',
+      promptSuffix: '',
+    });
+    expect(edited).toMatchObject({ promptPrefix: '', promptSuffix: 'Please answer in Turkish.' });
+  });
   it('keeps model selection global when editing a pinned cleanup tier', () => {
     const pinned = readSettings({ profileId: 'ai' }, settings);
     const next = readSettings(

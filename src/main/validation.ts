@@ -82,6 +82,8 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   editor: (v) => v === 'qwen' || v === 'ollama' || v === 'lmstudio',
   editorModel: validLocalModel,
   instructions: (v) => boundedText(v, 1000),
+  promptPrefix: (v) => boundedText(v, 500),
+  promptSuffix: (v) => boundedText(v, 500),
   structure: bool,
   technical: bool,
   profileId: (v) => v === 'default' || v === 'auto' || profileId(v),

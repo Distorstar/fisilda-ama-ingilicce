@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AppSettings, ProfileSettings } from '../../../shared/types';
 import { InstructionsField } from './InstructionsField';
 import { useText } from './Ui';
+import { PromptFrame } from './PromptFrame';
 
 export const editorNames = { qwen: 'Qwen', ollama: 'Ollama', lmstudio: 'LM Studio' };
 
@@ -112,6 +113,7 @@ export function OutputOptions({
           )}
         </p>
       )}
+      <PromptFrame value={value} change={change} disabled={disabled} profile={profile} />
     </div>
   );
 }

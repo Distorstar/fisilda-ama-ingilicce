@@ -50,7 +50,14 @@ export class Dictation {
     ).then(() => {
       // These overrides are scoped to one recording, after program detection.
       if (quick === 'rawHotkey')
-        this.settings = { ...this.settings, mode: 'same-language', cleanupTier: 'off', terms: [] };
+        this.settings = {
+          ...this.settings,
+          mode: 'same-language',
+          cleanupTier: 'off',
+          terms: [],
+          promptPrefix: '',
+          promptSuffix: '',
+        };
       else if (quick === 'translateHotkey')
         this.settings = {
           ...this.settings,

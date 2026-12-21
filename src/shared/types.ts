@@ -44,6 +44,8 @@ export type ProfileSettings = Pick<
   | 'cleanupTier'
   | 'autoPaste'
   | 'instructions'
+  | 'promptPrefix'
+  | 'promptSuffix'
   | 'structure'
   | 'pasteMethod'
   | 'restoreDelay'
@@ -76,6 +78,8 @@ export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
   editorModel: string;
   structure: boolean;
   instructions: string;
+  promptPrefix: string;
+  promptSuffix: string;
   technical: boolean;
   profiles: AppProfile[];
   profileId: string;
@@ -109,6 +113,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   editorModel: 'qwen3:8b',
   structure: false,
   instructions: '',
+  promptPrefix: '',
+  promptSuffix: '',
   technical: true,
   pasteMethod: 'default',
   restoreDelay: 350,
