@@ -238,9 +238,28 @@ export interface AudioSubmitPayload {
   source: DictationSource;
 }
 
+export const REVIEW_REASONS = [
+  'number',
+  'literal',
+  'negation-lost',
+  'only',
+  'negation-added',
+  'reversed',
+  'step',
+  'short',
+  'name',
+] as const;
+export type ReviewReason = (typeof REVIEW_REASONS)[number];
+export interface ReviewNote {
+  reason: ReviewReason;
+  source: string;
+  output: string;
+}
+
 export interface TranslationInfo {
   correctedSource?: string;
   needsReview?: boolean;
+  review?: ReviewNote[];
   directFallback?: boolean;
   editorFallback?: boolean;
 }

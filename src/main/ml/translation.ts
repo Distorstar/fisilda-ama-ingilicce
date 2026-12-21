@@ -1,3 +1,5 @@
+import type { ReviewNote, ReviewReason } from '../../shared/types';
+
 // OPUS can silently drop a short instruction after a longer sentence. Give
 // each sentence its own decoding budget and bound long, unpunctuated input.
 const sentences = new Intl.Segmenter('tr', { granularity: 'sentence' });
@@ -184,7 +186,7 @@ const mayNegatePattern = new RegExp(
   'u',
 );
 
-export function reviewTranslation(source: string, english: string) {
+export function reviewReason(source: string, english: string): ReviewReason | undefined {
   // A number copied verbatim ("5.000" -> "5.000") is right whatever its locale.
   const grouped = /\d+(?:[.,:]\d+)+/g;
   const copies = english.match(grouped) ?? [];
@@ -200,10 +202,10 @@ export function reviewTranslation(source: string, english: string) {
   const trOptional = tr.optional.filter(keep);
   const enOptional = en.optional.filter(keep);
   for (const value of en.required.filter(keep))
-    if (!take(trRequired, value) && !take(trOptional, value)) return true;
-  if (trRequired.some((value) => !take(enOptional, value))) return true;
+    if (!take(trRequired, value) && !take(trOptional, value)) return 'number';
+  if (trRequired.some((value) => !take(enOptional, value))) return 'number';
   const literals = source.match(/`[^`]+`|https?:\/\/[^\s]+|--[\w-]+|\b\w+_\w+\b/gu) ?? [];
-  if (literals.some((part) => !english.includes(part))) return true;
+  if (literals.some((part) => !english.includes(part))) return 'literal';
   const lower = source.toLocaleLowerCase('tr');
   const negates = (text: string) =>
     mustNegatePattern.test(text) ||
@@ -220,18 +222,18 @@ export function reviewTranslation(source: string, english: string) {
       !negates(lower.replace(/(?<!\p{L})değilse(?!\p{L})/gu, ' '))
     )
   )
-    return true;
+    return 'negation-lost';
   if (
     /(?<!\p{L})(?:yalnızca|sadece)(?!\p{L})/u.test(lower) &&
     !/\b(?:only|just|solely|exclusively|simply|merely|alone|nothing but)\b/i.test(english)
   )
-    return true;
+    return 'only';
   if (
     !mustNegate &&
     !mayNegatePattern.test(lower) &&
     /\b(?:do not|never|without|cannot)\b|n['’]t\b/i.test(english)
   )
-    return true;
+    return 'negation-added';
   // Check high-impact directions, paired actions and common output constraints.
   for (const [trPattern, enPattern] of [
     [/(?:artır|arttır|yükselt)(?!\p{L})/iu, /\b(?:decrease|lower|reduce|shrink)\b/i],
@@ -239,7 +241,7 @@ export function reviewTranslation(source: string, english: string) {
     [/(?<!\p{L})en fazla(?!\p{L})/iu, /\bat least\b/i],
     [/(?<!\p{L})en az(?!\p{L})/iu, /\bat most\b/i],
   ])
-    if (trPattern.test(lower) && enPattern.test(english)) return true;
+    if (trPattern.test(lower) && enPattern.test(english)) return 'reversed';
   for (const [action, translation] of [
     [/(?<!\p{L})testleri çalıştır(?!\p{L})/u, /\b(?:test|tests|testing|suite)\b/i],
     [
@@ -250,14 +252,18 @@ export function reviewTranslation(source: string, english: string) {
     [/(?<!\p{L})en az(?!\p{L})/u, /\b(?:at least|minimum|no fewer|or more)\b/i],
     [/(?<!\p{L})en fazla(?!\p{L})/u, /\b(?:at most|maximum|no more|up to|or fewer)\b/i],
   ])
-    if (action.test(lower) && !translation.test(english)) return true;
-  return source.length > 50 && english.length < source.length * 0.3;
+    if (action.test(lower) && !translation.test(english)) return 'step';
+  if (source.length > 50 && english.length < source.length * 0.3) return 'short';
+}
+
+export function reviewTranslation(source: string, english: string) {
+  return reviewReason(source, english) !== undefined;
 }
 
 export async function translateSource(
   source: string,
   translate: (part: string) => Promise<string>,
-  flag: () => void = () => {},
+  flag: (note: ReviewNote) => void = () => {},
 ): Promise<string> {
   if (source.includes('\n\n')) {
     const paragraphs = [];
@@ -286,7 +292,8 @@ export async function translateSource(
         'in $1 bullet points',
       );
     }
-    if (reviewTranslation(part, output)) flag();
+    const reason = reviewReason(part, output);
+    if (reason) flag({ reason, source: part, output });
     english.push(output);
   }
   return english.join(' ');

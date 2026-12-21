@@ -6,6 +6,7 @@ import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import { setupIssues } from '../../../shared/setup';
 import { tabShortcutIndex } from '../../../shared/tabs';
 import { appendTake, textFor } from '../../../shared/text';
+import { reviewLabel } from '../../../shared/review';
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
@@ -150,10 +151,17 @@ export function App() {
                 'The target changed or could not be detected. Your text is in Studio.',
               )
             : r.needsReview
-              ? translate(
-                  'Çeviride bir ayrıntı değişmiş olabilir. Yapıştırmadan önce son dikteyi kontrol edin.',
-                  'A detail may have changed in translation. Review the last dictation before pasting.',
-                )
+              ? r.review?.length
+                ? reviewLabel(r.review[0].reason, current.current.uiLanguage) +
+                  '. ' +
+                  translate(
+                    'Yapıştırmadan önce son dikteyi kontrol edin.',
+                    'Review the last dictation before pasting.',
+                  )
+                : translate(
+                    'Çeviride bir ayrıntı değişmiş olabilir. Yapıştırmadan önce son dikteyi kontrol edin.',
+                    'A detail may have changed in translation. Review the last dictation before pasting.',
+                  )
               : r.directFallback
                 ? translate(
                     'OPUS-MT kullanılamadı. Whisper doğrudan çevirdi.',

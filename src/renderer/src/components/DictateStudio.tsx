@@ -13,6 +13,7 @@ import type {
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import { setupIssues } from '../../../shared/setup';
 import { micAction } from '../../../shared/studio';
+import { ReviewFlag, ReviewNotes } from './ReviewNotes';
 import type { SettingsPanelId } from './SettingsPanel';
 import { SetupCard } from './SetupCard';
 import { Copy, Icon, useText } from './Ui';
@@ -148,7 +149,7 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
               <br />
             </>
           )}
-          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.needsReview && <ReviewFlag notes={preview.review} />}
           {preview.editorFallback && (
             <b>{t('Düzenleyici kullanılamadı · ', 'Editor skipped · ')}</b>
           )}
@@ -259,7 +260,7 @@ function RetryTranslation({
       </div>
       {next && (
         <p role="status">
-          {preview.needsReview && <b>{t('Kontrol edin · ', 'Review · ')}</b>}
+          {preview.needsReview && <ReviewFlag notes={preview.review} />}
           {next}
         </p>
       )}
@@ -566,6 +567,7 @@ export function DictateStudio({
           <p>
             <b>{t('Sonuç', 'Result')}</b> · {result.finalText}
           </p>
+          {!!result.review?.length && <ReviewNotes notes={result.review} />}
           <Copy text={result.finalText} />
           {translatorReady && result.correctedSource && result.correctedSource.length <= 4000 && (
             <RetryTranslation

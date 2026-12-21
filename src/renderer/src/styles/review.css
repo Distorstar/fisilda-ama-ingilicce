@@ -1,0 +1,19 @@
+.review h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--warning);
+}
+.review-notes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+}
+.review-notes li::marker {
+  color: var(--warning);
+}
+.review-notes b {
+  color: var(--text);
+  font-weight: 550;
+}

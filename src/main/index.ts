@@ -876,6 +876,7 @@ function registerIpcHandlers(): void {
         focusLost,
         correctedSource: result.correctedSource,
         needsReview: result.needsReview,
+        review: result.review,
         directFallback: result.directFallback,
         editorFallback: result.editorFallback,
         finalText: result.finalText,

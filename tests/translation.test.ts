@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   quantities,
+  reviewReason,
   reviewTranslation,
   translateSource,
   translationChunks,
 } from '../src/main/ml/translation';
-import { TRANSLATOR } from '../src/shared/types';
+import { TRANSLATOR, type ReviewNote } from '../src/shared/types';
 import { knownModel, readSettings } from '../src/main/validation';
 describe('Turkish-first translation', () => {
   it('separates model roles and validates the setting', () => {
@@ -47,6 +48,40 @@ describe('Turkish-first translation', () => {
     ).toBe(true);
     expect(reviewTranslation('Sadece hataları listele.', 'List the errors.')).toBe(true);
     expect(reviewTranslation('Yirmi beş öneri hazırla.', 'Prepare 25 suggestions.')).toBe(false);
+  });
+  it('names the check that held a translation and the sentence pair', async () => {
+    expect(reviewReason('Üç örnek ver.', 'Give me five examples.')).toBe('number');
+    expect(reviewReason('Testi --dry-run ile başlat.', 'Run the test.')).toBe('literal');
+    expect(reviewReason('Asla silme.', 'Delete it.')).toBe('negation-lost');
+    expect(reviewReason('Sadece hataları listele.', 'List the errors.')).toBe('only');
+    expect(reviewReason('Dosyayı sil.', 'Never delete the file.')).toBe('negation-added');
+    expect(reviewReason('Sınırı artır.', 'Decrease the limit.')).toBe('reversed');
+    expect(reviewReason('Testleri çalıştır ve açıkla.', 'Run the tests.')).toBe('step');
+    const long = 'Bu metni daha kısa ve anlaşılır bir şekilde yeniden düzenle.';
+    expect(long).toHaveLength(60);
+    expect(reviewReason(long, 'Edit this.')).toBe('short');
+    expect(reviewReason('Kodu incele.', 'Review the code.')).toBeUndefined();
+    const notes: ReviewNote[] = [];
+    await translateSource(
+      'Kodu silme. Dosyayı değiştirme.',
+      async (part) => (part === 'Kodu silme.' ? "Don't delete the code." : 'Change the file.'),
+      (note) => notes.push(note),
+    );
+    expect(notes).toEqual([
+      { reason: 'negation-lost', source: 'Dosyayı değiştirme.', output: 'Change the file.' },
+    ]);
+  });
+  it('reports each flagged sentence of every paragraph', async () => {
+    const notes: ReviewNote[] = [];
+    await translateSource(
+      'Üç örnek ver.\n\nSınırı artır.',
+      async (part) => (part === 'Üç örnek ver.' ? 'Give me five examples.' : 'Decrease the limit.'),
+      (note) => notes.push(note),
+    );
+    expect(notes.map((note) => [note.reason, note.source])).toEqual([
+      ['number', 'Üç örnek ver.'],
+      ['reversed', 'Sınırı artır.'],
+    ]);
   });
   it('does not take "else" for a kept prohibition', async () => {
     let review = false;

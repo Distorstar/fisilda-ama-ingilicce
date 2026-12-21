@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { TRANSLATOR } from '../src/shared/types';
+import { TRANSLATOR, type TranslationInfo } from '../src/shared/types';
 
 const state = vi.hoisted(() => ({
   tmp: '',
@@ -263,5 +263,129 @@ describe('worker Turkish-first glossary', () => {
     });
     expect(reply.ok).toBe(true);
     expect(inputs.join(' ')).toContain('Supabase');
+  });
+});
+
+describe('worker review notes', () => {
+  function translator(translate: (input: string) => string) {
+    return Object.assign(
+      vi.fn(async (input: string) => [{ translation_text: translate(input) }]),
+      { dispose: vi.fn() },
+    );
+  }
+  function cleanup(text: string, translate: (input: string) => string) {
+    pipeline.mockImplementation(async (task: string) => {
+      if (task !== 'translation') throw new Error('unexpected ' + task);
+      return translator(translate);
+    });
+    return request({
+      type: 'test-cleanup',
+      text,
+      mode: 'tr-to-en',
+      tone: 'natural',
+      translation: 'source',
+      translationCacheDir: state.tmp,
+      selfCorrections: false,
+      cleanupTier: 'off',
+      useLlm: false,
+      cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+      llmDownloaded: false,
+      terms: [],
+    });
+  }
+  const audio = {
+    type: 'transcribe-and-clean',
+    samplesBuffer: new Float32Array(16000).fill(0.1).buffer,
+    lowEnergy: false,
+    mode: 'same-language',
+    tone: 'natural',
+    selfCorrections: false,
+    sameLanguageSource: 'turkish',
+    cleanupTier: 'off',
+    whisperModel: whisper,
+    cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    llmDownloaded: false,
+    terms: [],
+  };
+
+  it('returns the reason and the sentence pair when a number changes', async () => {
+    const reply = await cleanup('Kodu incele. Üç örnek ver.', (input) =>
+      input === 'Üç örnek ver.' ? 'Give me five examples.' : 'Review the code.',
+    );
+    expect(reply).toMatchObject({
+      ok: true,
+      result: {
+        needsReview: true,
+        finalText: 'Review the code. Give me five examples.',
+        review: [{ reason: 'number', source: 'Üç örnek ver.', output: 'Give me five examples.' }],
+      },
+    });
+  });
+
+  it('leaves the notes out when nothing was flagged', async () => {
+    const reply = await cleanup('Kodu incele.', () => 'Review the code.');
+    expect(reply.ok).toBe(true);
+    expect(reply.result).not.toHaveProperty('review');
+    expect(reply.result).not.toHaveProperty('needsReview');
+  });
+
+  it('keeps at most six bounded notes', async () => {
+    const reply = await cleanup(
+      'Üç örnek ver. '.repeat(8).trim(),
+      () => 'Give me five examples. ' + 'Add more detail. '.repeat(40),
+    );
+    const { needsReview, review } = reply.result as TranslationInfo;
+    expect(needsReview).toBe(true);
+    expect(review).toHaveLength(6);
+    expect(review?.every((note) => note.output.length === 400)).toBe(true);
+    expect(review?.every((note) => note.source === 'Üç örnek ver.')).toBe(true);
+  });
+
+  it('adds one name note when the translation drops a product name', async () => {
+    const reply = await cleanup('Supabase projesini aç.', () => 'Open the super base project.');
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { needsReview: true, review: [{ reason: 'name', source: '', output: '' }] },
+    });
+  });
+
+  it('drops the notes of a translation it had to abandon', async () => {
+    pipeline.mockImplementation(async (task: string) =>
+      task === 'translation'
+        ? translator((input) => (input === 'Üç örnek ver.' ? 'Give me five examples.' : ''))
+        : asr((_, options) => ({
+            text:
+              (options as { task: string }).task === 'translate'
+                ? 'Give me three examples. Review the code.'
+                : 'Üç örnek ver. Kodu incele.',
+          })),
+    );
+    const reply = await request({
+      ...audio,
+      mode: 'tr-to-en',
+      translation: 'source',
+      translationCacheDir: state.tmp,
+    });
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { directFallback: true, finalText: 'Give me three examples. Review the code.' },
+    });
+    expect(reply.result).not.toHaveProperty('review');
+  });
+
+  it('strips a phantom closing line but still empties a phantom-only take', async () => {
+    let text = 'Kodu incele. İzlediğiniz için teşekkürler.';
+    pipeline.mockResolvedValue(asr(() => ({ text })));
+    const reply = await request(audio);
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { rawWhisperText: 'Kodu incele.', finalText: 'Kodu incele.', empty: false },
+    });
+
+    text = 'İzlediğiniz için teşekkürler. Abone olmayı unutmayın.';
+    expect(await request(audio)).toMatchObject({
+      ok: true,
+      result: { rawWhisperText: '', empty: true },
+    });
   });
 });

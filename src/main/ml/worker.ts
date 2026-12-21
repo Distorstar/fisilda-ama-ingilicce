@@ -3,7 +3,7 @@ import { vocabulary, structurePrompt, lostNames, protectTranslation } from '../c
 import type { AppSettings } from '../../shared/types';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
-import { TRANSLATOR, type TranslationInfo } from '../../shared/types';
+import { TRANSLATOR, type ReviewNote, type TranslationInfo } from '../../shared/types';
 import { translateSource } from './translation';
 import { progressReporter } from './progress';
 import { availableParallelism } from 'node:os';
@@ -28,7 +28,10 @@ import type {
   SpokenLanguage,
   WhisperModelId,
 } from '../../shared/types';
-import { isKnownWhisperSilenceHallucination } from '../cleanup/hallucinations';
+import {
+  isKnownWhisperSilenceHallucination,
+  stripHallucinatedEdges,
+} from '../cleanup/hallucinations';
 import {
   buildCleanupChatMessages,
   deterministicSmartCleanup,
@@ -411,6 +414,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
     case 'transcribe-and-clean': {
       const startedAt = Date.now();
       const info: TranslationInfo = {};
+      const notes: ReviewNote[] = [];
       const fromAudio = msg.type === 'transcribe-and-clean';
       const useSource =
         msg.mode === 'tr-to-en' && msg.translation === 'source' && !!msg.translationCacheDir;
@@ -460,7 +464,9 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             throw again;
           }
         }
-        const raw = ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim();
+        const raw = stripHallucinatedEdges(
+          ((Array.isArray(output) ? output[0] : output)?.text ?? '').trim(),
+        );
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
       let rawWhisperText = [fromAudio ? msg.prefix : '', await recognize(useSource)]
@@ -492,8 +498,14 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
                 },
                 msg.terms,
               ),
-            () => {
+            (note) => {
               info.needsReview = true;
+              if (notes.length < 6)
+                notes.push({
+                  reason: note.reason,
+                  source: note.source.slice(0, 400),
+                  output: note.output.slice(0, 400),
+                });
             },
           );
           info.correctedSource = source;
@@ -516,8 +528,11 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         info.correctedSource ? [] : msg.terms,
         processText && msg.technical !== false,
       );
-      if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms))
+      if (info.correctedSource && lostNames(info.correctedSource, finalText, msg.terms)) {
         info.needsReview = true;
+        notes.push({ reason: 'name', source: '', output: '' });
+      }
+      if (notes.length && info.correctedSource) info.review = notes;
       let usedLlm = false;
       if (
         msg.cleanupTier === 'rules-and-llm' &&
