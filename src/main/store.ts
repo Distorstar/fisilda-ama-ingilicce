@@ -35,7 +35,6 @@ export class AppStore {
   private writeQueue: Promise<void> = Promise.resolve();
   private writeSeq = 0;
   private settingsIssue: SettingsIssue | undefined;
-  private backupBeforeWrite = false;
 
   constructor(userDataDir: string) {
     this.dataDir = userDataDir;
@@ -90,7 +89,6 @@ export class AppStore {
       raw = await this.readSettingsFile();
     } catch {
       this.settingsIssue = 'unreadable';
-      this.backupBeforeWrite = true;
       this.settings = { ...FAIL_CLOSED };
     }
 
@@ -186,12 +184,18 @@ export class AppStore {
     return { ...this.settings };
   }
 
-  private async persistSettings(next: AppSettings): Promise<AppSettings> {
-    if (this.backupBeforeWrite) {
-      await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+  private async persistSettings(next: AppSettings, reset = false): Promise<AppSettings> {
+    // An unreadable file may still hold the user's settings, and every change
+    // in this session was made against the defaults: keep them in memory only.
+    // Restoring defaults is the way out: the file is kept aside and replaced.
+    const unreadable = this.settingsIssue === 'unreadable';
+    if (unreadable && !reset) {
+      this.settings = next;
+      return this.getSettings();
     }
+    if (unreadable) await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
     await this.atomicWrite(this.settingsPath, { ...next, _schemaVersion: CURRENT_SCHEMA_VERSION });
-    this.backupBeforeWrite = false;
+    if (unreadable) this.settingsIssue = undefined;
     this.settings = next;
     return this.getSettings();
   }
@@ -203,7 +207,7 @@ export class AppStore {
 
   public async resetSettings(): Promise<AppSettings> {
     await this.load();
-    return this.enqueue(() => this.persistSettings({ ...DEFAULT_SETTINGS }));
+    return this.enqueue(() => this.persistSettings({ ...DEFAULT_SETTINGS }, true));
   }
 
   public getHistory(): HistoryEntry[] {

@@ -404,7 +404,11 @@ async function applySettingsPatch(
     check(modelTask === null && !isRecording && !isProcessing);
   const wasEnabled = store.getSettings().launchAtLogin;
   const updated = await store.updateSettings(patch);
-  if (patch.launchAtLogin !== undefined && wasEnabled !== updated.launchAtLogin) {
+  if (
+    patch.launchAtLogin !== undefined &&
+    wasEnabled !== updated.launchAtLogin &&
+    store.issue !== 'unreadable'
+  ) {
     try {
       await loginItem(updated.launchAtLogin);
     } catch (err) {
@@ -523,7 +527,7 @@ function registerIpcHandlers(): void {
 
   handle('settings:reset', async () => {
     check(modelTask === null && !isRecording && !isProcessing);
-    if (store.getSettings().launchAtLogin) await loginItem(false);
+    if (store.getSettings().launchAtLogin || store.issue === 'unreadable') await loginItem(false);
     const updated = await store.resetSettings();
     mlService.engine.configure(updated);
     updateMicrophone(updated);

@@ -84,6 +84,11 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
       'settings notice: cleared when dictation started',
       `!!document.querySelector('#settings-issue')`,
     );
+    if (issue === 'unreadable')
+      await expect(
+        'settings notice: unsaved session can be dismissed',
+        `!document.querySelector('#settings-issue button')`,
+      );
   }
 
   await click('.side-info button');
@@ -344,5 +349,24 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
     'scratchpad: entries added from History are out of sight',
     `(() => { const el = document.querySelector('#scratchpad-editor'); const box = el?.getBoundingClientRect(); const main = document.querySelector('main')?.getBoundingClientRect(); return !!el && !!box && !!main && el.value.endsWith(${JSON.stringify(takes[1])}) && el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2 && box.bottom > main.top && box.bottom <= main.bottom + 1; })()`,
   );
+  if (issue === 'unreadable') {
+    await tab('settings');
+    await expect(
+      'missing restore defaults',
+      `__ui.press(['Varsayılana dön', 'Restore defaults'])`,
+    );
+    await expect(
+      'missing reset confirmation',
+      `__ui.press(['Ayarları ve sözlüğü sıfırla', 'Reset settings and glossary'])`,
+    );
+    await expect(
+      'settings notice: kept after restoring defaults',
+      `!document.querySelector('#settings-issue')`,
+    );
+    await expect(
+      'settings: still unsaved after restoring defaults',
+      `window.sozyaz.getCapabilities().then((c) => !c.settingsIssue)`,
+    );
+  }
   process.stdout.write('SOZYAZ_UI_CHECKS_OK\n');
 }

@@ -189,11 +189,9 @@ describe('Settings recovery', () => {
     expect(store.getSettings().saveHistory).toBe(false);
     expect((await fs.stat(file)).isDirectory()).toBe(true);
     await store.updateSettings({ autoPaste: false });
-    expect((await fs.stat(file + '.corrupt')).isDirectory()).toBe(true);
-    expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toMatchObject({
-      saveHistory: false,
-      autoPaste: false,
-    });
+    expect(store.getSettings()).toMatchObject({ saveHistory: false, autoPaste: false });
+    expect((await fs.stat(file)).isDirectory()).toBe(true);
+    expect(await fs.readdir(dir)).toEqual(['settings.json']);
   });
 
   it('keeps history off on the next launch when the recovery write fails', async () => {
@@ -216,10 +214,24 @@ describe('Settings recovery', () => {
     expect(JSON.parse(await fs.readFile(file, 'utf-8')).saveHistory).toBe(false);
   });
 
-  it('keeps history off on the next launch when the first write after a read error fails', async () => {
+  it('keeps the stored settings for the next launch when settings change after a read error', async () => {
     const dir = await makeTempDir();
     const file = path.join(dir, 'settings.json');
-    const bytes = JSON.stringify({ _schemaVersion: 2, saveHistory: false });
+    const ai = {
+      ...profileSettings(DEFAULT_SETTINGS),
+      id: 'ai',
+      name: 'AI',
+      program: 'ChatGPT',
+      skipHistory: true,
+    };
+    const terms = [{ heard: 'super base', written: 'Supabase' }];
+    const bytes = JSON.stringify({
+      _schemaVersion: 2,
+      saveHistory: false,
+      profiles: [ai],
+      profileId: 'ai',
+      terms,
+    });
     await fs.writeFile(file, bytes);
     const busy = Object.assign(new Error('busy'), { code: 'EBUSY' });
     vi.spyOn(fs, 'readFile')
@@ -230,17 +242,79 @@ describe('Settings recovery', () => {
     const store = new AppStore(dir);
     await store.load();
     expect(store.issue).toBe('unreadable');
-    vi.spyOn(fs, 'open').mockRejectedValueOnce(
-      Object.assign(new Error('no space'), { code: 'ENOSPC' }),
-    );
-    await expect(store.updateSettings({ uiLanguage: 'en' })).rejects.toThrow();
+    expect(store.getSettings()).toMatchObject({ saveHistory: false, profiles: [], terms: [] });
+
+    const open = vi.spyOn(fs, 'open');
+    const term = { heard: 'tayp skript', written: 'TypeScript' };
+    await store.updateSettings({ uiLanguage: 'en' });
+    await store.updateSettings({ terms: [term] });
+    await store.updateSettings({ saveHistory: true });
+    expect(store.getSettings()).toMatchObject({
+      uiLanguage: 'en',
+      saveHistory: true,
+      terms: [term],
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(await fs.readdir(dir)).toEqual(['settings.json']);
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
     vi.restoreAllMocks();
-    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
 
     const next = new AppStore(dir);
     await next.load();
-    expect(next.getSettings().saveHistory).toBe(false);
+    expect(next.issue).toBeUndefined();
+    expect(next.getSettings()).toMatchObject({
+      uiLanguage: 'tr',
+      saveHistory: false,
+      profiles: [ai],
+      profileId: 'ai',
+      terms,
+    });
+  });
+
+  it('starts a new settings file when defaults are restored after a read error', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.mkdir(file);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.issue).toBe('unreadable');
+    await store.updateSettings({ uiLanguage: 'en' });
+    await expect(store.resetSettings()).resolves.toEqual(DEFAULT_SETTINGS);
+    expect(store.issue).toBeUndefined();
+    expect((await fs.stat(file + '.corrupt')).isDirectory()).toBe(true);
+    await store.updateSettings({ autoPaste: false });
+    expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toMatchObject({
+      uiLanguage: 'tr',
+      saveHistory: true,
+      autoPaste: false,
+    });
+
+    const next = new AppStore(dir);
+    await next.load();
+    expect(next.issue).toBeUndefined();
+    expect(next.getSettings()).toEqual({ ...DEFAULT_SETTINGS, autoPaste: false });
+  });
+
+  it('stays in memory when the new settings file cannot be written after a read error', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.mkdir(file);
+    const store = new AppStore(dir);
+    await store.load();
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(
+      Object.assign(new Error('no space'), { code: 'ENOSPC' }),
+    );
+    await expect(store.resetSettings()).rejects.toThrow();
+    expect(store.issue).toBe('unreadable');
+    await store.updateSettings({ autoPaste: false });
+    expect(store.getSettings().autoPaste).toBe(false);
+    expect(await fs.readdir(dir)).toEqual(['settings.json.corrupt']);
+    vi.restoreAllMocks();
+
+    const next = new AppStore(dir);
+    await next.load();
     expect(next.issue).toBe('corrupt');
+    expect(next.getSettings()).toMatchObject({ saveHistory: false, autoPaste: true });
   });
 
   it('uses plain defaults on a fresh install', async () => {

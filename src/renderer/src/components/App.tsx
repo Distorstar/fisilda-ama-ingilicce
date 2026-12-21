@@ -331,8 +331,8 @@ export function App() {
                       'Your settings file was damaged, so defaults were restored. The old file was kept as settings.json.corrupt. Dictation history was turned off; you can turn it back on under Settings → Privacy & system.',
                     ),
                     unreadable: t(
-                      'Ayar dosyası şu anda okunamıyor. Varsayılan ayarlar kullanılıyor ve dikte geçmişi kapalı. Kayıtlı ayarlarınız silinmedi; arayüz dili dahil hiçbir ayarı değiştirmeden Sözyaz’ı yeniden başlatın. Bir ayarı değiştirirseniz eski dosya settings.json.corrupt adıyla saklanır.',
-                      'Your settings file cannot be read right now. Default settings are in use and dictation history is off. Your saved settings were not deleted; restart Sözyaz before changing any setting, including the interface language. If you change one, the old file is kept as settings.json.corrupt.',
+                      'Ayar dosyası şu anda okunamıyor. Varsayılan ayarlar kullanılıyor ve dikte geçmişi kapalı. Bu oturumda yaptığınız değişiklikler kaydedilmez. Kayıtlı ayarlarınız silinmedi; Sözyaz’ı yeniden başlatmayı deneyin. Sorun sürerse Ayarlar sekmesindeki Varsayılana dön düğmesiyle yeni bir ayar dosyası başlatın; okunamayan dosya settings.json.corrupt adıyla saklanır.',
+                      'Your settings file cannot be read right now. Default settings are in use and dictation history is off. Changes made in this session are not saved. Your saved settings were not deleted; try restarting Sözyaz. If this keeps happening, use Restore defaults in Settings to start a new settings file; the unreadable file is kept as settings.json.corrupt.',
                     ),
                     partial:
                       t(
@@ -347,13 +347,15 @@ export function App() {
                           )),
                   }[issue]
                 }
-                <button
-                  className="flat"
-                  aria-label={t('Kapat', 'Dismiss')}
-                  onClick={() => setIssue(undefined)}
-                >
-                  <Icon name="close" />
-                </button>
+                {issue !== 'unreadable' && (
+                  <button
+                    className="flat"
+                    aria-label={t('Kapat', 'Dismiss')}
+                    onClick={() => setIssue(undefined)}
+                  >
+                    <Icon name="close" />
+                  </button>
+                )}
               </div>
             )}
             {notice && (
@@ -453,6 +455,9 @@ export function App() {
                 onRefreshCapabilities={refresh}
                 onResetSettings={async () => {
                   await api.resetSettings();
+                  const c = await api.getCapabilities();
+                  setCaps(c);
+                  setIssue((old) => (old === 'unreadable' ? c.settingsIssue : old));
                 }}
               />
             )}
