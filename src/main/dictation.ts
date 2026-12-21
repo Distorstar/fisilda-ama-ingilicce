@@ -8,10 +8,13 @@ import {
   type DictationSource,
 } from '../shared/types';
 import { check } from './validation';
+import { spokenEdits } from './cleanup/prompt';
 
 export class Dictation {
   readonly stream = new Incremental();
+  readonly createdAt = Date.now();
   private submitted = false;
+  private watchdog: ReturnType<typeof setTimeout> | undefined;
   readonly ready: Promise<void>;
   private target: Foreground | null = null;
   settings: AppSettings;
@@ -81,7 +84,18 @@ export class Dictation {
   accept(payload: { id: string; source: DictationSource }) {
     if (!this.matches(payload) || this.submitted) return false;
     this.submitted = true;
+    this.settle();
     return true;
+  }
+
+  expect(ms: number, expired: () => void) {
+    this.settle();
+    this.watchdog = setTimeout(expired, ms);
+  }
+
+  settle() {
+    clearTimeout(this.watchdog);
+    this.watchdog = undefined;
   }
 }
 
@@ -92,4 +106,15 @@ export function audioSamples(samples: unknown): Float32Array {
       samples.every(Number.isFinite),
   );
   return samples;
+}
+
+const ERASE = /son cümleyi sil|baştan başla|delete (?:the )?(?:last|previous) sentence|start (?:over|again)/iu;
+
+export function clearedByCommand(raw: string, settings: AppSettings): boolean {
+  return (
+    settings.selfCorrections &&
+    settings.cleanupTier !== 'off' &&
+    ERASE.test(raw) &&
+    !spokenEdits(raw).trim()
+  );
 }

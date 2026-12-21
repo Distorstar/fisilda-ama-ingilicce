@@ -13,7 +13,7 @@
     "preview": "node scripts/ensure-electron.mjs && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
-    "smoke-test": "node scripts/ensure-electron.mjs && electron ./out/main/index.js --ozone-platform=headless --disable-gpu --no-sandbox --smoke-test",
+    "smoke-test": "node scripts/ensure-electron.mjs && electron ./out/main/index.js --ozone-platform=headless --disable-gpu --no-sandbox --smoke-test --use-fake-device-for-media-stream --use-fake-ui-for-media-stream",
     "prepare-bundle": "node scripts/generate-icons.mjs && node scripts/fetch-bundled-model.mjs",
     "package:win": "npm run prepare-bundle && npm run build && electron-builder --win --x64 --publish never",
     "package:mac": "npm run prepare-bundle && npm run build && electron-builder --mac --publish never",

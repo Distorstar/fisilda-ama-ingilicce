@@ -6,6 +6,7 @@ const BAR_COUNT = 24;
 export interface RecordedAudio {
   samples: Float32Array;
   durationMs: number;
+  failed?: boolean;
 }
 
 function resampleTo16k(input: Float32Array, sourceRate: number): Promise<Float32Array> {
@@ -46,6 +47,8 @@ export class AudioRecorder {
   private sessionSeq = 0;
   private activeSession = 0;
   private startPromise: Promise<void> | null = null;
+  private acquiring = false;
+  private startFailed = false;
 
   public async start(deviceId: string, onLevels: (bars: number[]) => void): Promise<void> {
     const mySession = ++this.sessionSeq;
@@ -78,11 +81,16 @@ export class AudioRecorder {
     this.startedAt = 0;
 
     let acquiredStream: MediaStream;
+    this.startFailed = false;
+    this.acquiring = true;
     try {
       acquiredStream = await this.acquire(deviceId);
     } catch (error) {
+      this.startFailed = true;
       if (this.isSessionStale(session)) return;
       throw error;
+    } finally {
+      this.acquiring = false;
     }
 
     if (this.isSessionStale(session)) {
@@ -201,8 +209,9 @@ export class AudioRecorder {
   }
 
   public async stop(): Promise<RecordedAudio> {
-    // If start() was still completing, invalidate it and wait for any in-flight getUserMedia to unwind cleanly
-    const pendingStart = this.startPromise;
+    // A pending getUserMedia may never settle. Its stream is released when it
+    // arrives because the session is already stale.
+    const pendingStart = this.acquiring ? null : this.startPromise;
     this.activeSession = 0;
     if (pendingStart) {
       try {
@@ -228,11 +237,11 @@ export class AudioRecorder {
     }
 
     const samples = await resampleTo16k(merged, sampleRate);
-    return { samples, durationMs };
+    return { samples, durationMs, failed: this.startFailed };
   }
 
   public async cancel(): Promise<void> {
-    const pendingStart = this.startPromise;
+    const pendingStart = this.acquiring ? null : this.startPromise;
     this.activeSession = 0;
     if (pendingStart) {
       try {

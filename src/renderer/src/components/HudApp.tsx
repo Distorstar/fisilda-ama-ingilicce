@@ -91,8 +91,16 @@ export const HudApp: React.FC = () => {
       stopTimer();
       setBars(INITIAL_BARS);
       try {
-        const recorded = await recorderRef.current?.stop();
-        if (!recorded) return;
+        const recorder = recorderRef.current;
+        if (!recorder) {
+          await window.sozyaz.reportHudError('audio', source, id);
+          return;
+        }
+        const recorded = await recorder.stop();
+        if (recorded.failed) {
+          await window.sozyaz.reportHudError('mic', source, id);
+          return;
+        }
         if (endCue) cue(false);
         await window.sozyaz.submitAudio({
           samples: recorded.samples,
