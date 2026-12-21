@@ -1,5 +1,5 @@
 import { TRANSLATOR } from '../../../shared/types';
-import { Profiles } from './Profiles';
+import { Profiles, type ProfileDraft } from './Profiles';
 import { effectiveSettings, writingPatch } from '../../../shared/profiles';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
@@ -21,7 +21,7 @@ import {
 import { DictateStudio } from './DictateStudio';
 import { HistoryList } from './HistoryList';
 import { ModelManager } from './ModelManager';
-import { SettingsPanel } from './SettingsPanel';
+import { SettingsPanel, type SettingsPanelId } from './SettingsPanel';
 import { Icon, Language } from './Ui';
 
 const api = window.sozyaz;
@@ -29,6 +29,13 @@ const tabs: AppTabId[] = ['dictate', 'history', 'models', 'settings', 'profiles'
 
 export function App() {
   const [active, setActive] = useState<AppTabId>('dictate');
+  const [settingsPanel, setSettingsPanel] = useState<SettingsPanelId>('audio');
+  const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
+  const [issue, setIssue] = useState<SystemCapabilities['settingsIssue']>();
+  const openTab = (tab: AppTabId, panel?: SettingsPanelId) => {
+    if (panel) setSettingsPanel(panel);
+    setActive(tab);
+  };
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const current = useRef(settings);
   const [models, setModels] = useState<ModelStatus[]>([]);
@@ -106,6 +113,7 @@ export function App() {
           setModels(m);
           setHistory(h);
           setCaps(c);
+          setIssue(c.settingsIssue);
         }
       })
       .catch(() => {
@@ -260,6 +268,9 @@ export function App() {
                 {tab === 'history' && history.length > 0 && <small>{history.length}</small>}
                 {tab === 'models' && (!ready || downloading) && <i className="dot warn" />}
                 {tab === 'dictate' && busy && <i className="dot live" />}
+                {tab === 'profiles' && profileDraft && active !== 'profiles' && (
+                  <i className="dot warn" title={t('Kaydedilmemiş profil', 'Unsaved profile')} />
+                )}
                 {tab === 'dictate' && !busy && needsSetup && active !== 'dictate' && (
                   <i className="dot warn" />
                 )}
@@ -269,10 +280,10 @@ export function App() {
           <div className="side-bottom">
             <div className="side-info">
               <div className="eyebrow">{t('Kısayollar', 'Shortcuts')}</div>
-              <button onClick={() => setActive('settings')}>
+              <button onClick={() => openTab('settings', 'shortcuts')}>
                 {t('Dikte', 'Dictate')} <kbd>{hotkey(settings.hotkey)}</kbd>
               </button>
-              <button onClick={() => setActive('settings')}>
+              <button onClick={() => openTab('settings', 'shortcuts')}>
                 {t('Mod', 'Mode')} <kbd>{hotkey(settings.modeSwitchHotkey)}</kbd>
               </button>
             </div>
@@ -300,6 +311,33 @@ export function App() {
         </aside>
         <main>
           <div className="inner">
+            {issue && (
+              <div className="banner" role="alert" id="settings-issue">
+                {
+                  {
+                    corrupt: t(
+                      'Ayar dosyası bozuk olduğu için varsayılan ayarlara dönüldü. Eski dosya settings.json.corrupt adıyla saklandı. Dikte geçmişi kapatıldı; Ayarlar → Gizlilik ve sistem bölümünden yeniden açabilirsiniz.',
+                      'Your settings file was damaged, so defaults were restored. The old file was kept as settings.json.corrupt. Dictation history was turned off; you can turn it back on under Settings → Privacy & system.',
+                    ),
+                    unreadable: t(
+                      'Ayar dosyası şu anda okunamıyor. Varsayılan ayarlar kullanılıyor ve dikte geçmişi kapalı. Kayıtlı ayarlarınız silinmedi; Sözyaz’ı yeniden başlatmayı deneyin.',
+                      'Your settings file cannot be read right now. Default settings are in use and dictation history is off. Your saved settings were not deleted; try restarting Sözyaz.',
+                    ),
+                    partial: t(
+                      'Kayıtlı profillerin veya sözlük girdilerinin bir bölümü okunamadı ve atlandı. Özgün dosya settings.json.corrupt adıyla saklandı.',
+                      'Some saved profiles or glossary entries could not be read and were skipped. The original file was kept as settings.json.corrupt.',
+                    ),
+                  }[issue]
+                }
+                <button
+                  className="flat"
+                  aria-label={t('Kapat', 'Dismiss')}
+                  onClick={() => setIssue(undefined)}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            )}
             {notice && (
               <div className="banner" role="alert">
                 {notice}
@@ -345,13 +383,17 @@ export function App() {
                 update={editWriting}
                 model={whisper?.name ?? 'Whisper'}
                 downloading={!!downloading}
-                open={setActive}
+                open={openTab}
                 forget={() => setResult(null)}
                 refreshCaps={refresh}
               />
             )}
             {active === 'profiles' && (
-              <Profiles {...{ settings, update, busy, caps, llmReady, translatorReady }} />
+              <Profiles
+                {...{ settings, update, busy, caps, llmReady, translatorReady }}
+                editing={profileDraft}
+                setEditing={setProfileDraft}
+              />
             )}
             {active === 'history' && (
               <HistoryList
@@ -382,6 +424,8 @@ export function App() {
             {active === 'settings' && (
               <SettingsPanel
                 busy={busy}
+                panel={settingsPanel}
+                onPanel={setSettingsPanel}
                 settings={settings}
                 capabilities={caps}
                 onUpdateSettings={update}

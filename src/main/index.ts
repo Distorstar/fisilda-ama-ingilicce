@@ -31,6 +31,7 @@ import { MlService } from './ml/mlService';
 import { deliverText } from './pasteInjector';
 import { getSystemCapabilities, requestOsPermission } from './permissions';
 import { AppStore } from './store';
+import { runUiChecks } from './smokeUi';
 import {
   AppTray,
   configureNativeApplicationMenu,
@@ -443,6 +444,7 @@ async function buildCapabilitiesPayload() {
     speechBackend: mlService.engine.backend,
     packaged: app.isPackaged,
     unavailableShortcuts: hotkeyManager.unavailableShortcuts,
+    settingsIssue: store.issue,
     ...(await getSystemCapabilities({
       ...diag,
       modelsCacheDir: mlService.getCacheDir(),
@@ -1106,6 +1108,7 @@ async function runSmokeTest(): Promise<void> {
       timeout = setTimeout(expire, 180000);
     }
     await lifecycleCheck(!!activeWhisper?.downloaded);
+    await runUiChecks(mainWindow);
     clearTimeout(timeout);
     process.stdout.write('SOZYAZ_SMOKE_TEST_OK\n');
     await mlService.terminate();

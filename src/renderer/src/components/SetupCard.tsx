@@ -2,13 +2,14 @@ import type { ReactNode } from 'react';
 import type { AppSettings, AppTabId, SystemCapabilities } from '../../../shared/types';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import type { SetupIssueId } from '../../../shared/setup';
+import type { SettingsPanelId } from './SettingsPanel';
 import { useText } from './Ui';
 
 interface Props {
   issues: SetupIssueId[];
   caps: SystemCapabilities;
   settings: AppSettings;
-  open: (tab: AppTabId) => void;
+  open: (tab: AppTabId, panel?: SettingsPanelId) => void;
   refresh: () => Promise<void>;
 }
 
@@ -58,7 +59,7 @@ export function SetupCard({ issues, caps, settings, open, refresh }: Props) {
             'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
             'Global shortcut unavailable. You can still dictate in the studio.',
           ),
-      <button className="btn" onClick={() => open('settings')}>
+      <button className="btn" onClick={() => open('settings', 'shortcuts')}>
         {t('Kısayolu değiştir', 'Change shortcut')}
       </button>,
     ],
@@ -77,7 +78,7 @@ export function SetupCard({ issues, caps, settings, open, refresh }: Props) {
         (caps.unavailableShortcuts ?? [])
           .map((key) => formatAcceleratorForDisplay(settings[key], caps.platform))
           .join(', '),
-      <button className="btn" onClick={() => open('settings')}>
+      <button className="btn" onClick={() => open('settings', 'shortcuts')}>
         {t('Kısayolları aç', 'Open shortcuts')}
       </button>,
     ],

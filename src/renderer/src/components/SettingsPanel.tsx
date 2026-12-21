@@ -11,8 +11,11 @@ import {
 } from '../../../shared/types';
 
 type ShortcutKey = 'hotkey' | 'modeSwitchHotkey' | QuickKey;
+export type SettingsPanelId = 'audio' | 'shortcuts' | 'writing' | 'privacy';
 interface SettingsPanelProps {
   busy: boolean;
+  panel: SettingsPanelId;
+  onPanel: (panel: SettingsPanelId) => void;
   settings: AppSettings;
   capabilities: SystemCapabilities | null;
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
@@ -108,6 +111,8 @@ const presets = ['Ctrl+Alt', 'Ctrl+Shift', 'Ctrl+Alt+Space', 'CommandOrControl+S
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   busy,
+  panel,
+  onPanel,
   settings,
   capabilities,
   onUpdateSettings,
@@ -115,7 +120,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onRefreshCapabilities,
 }) => {
   const t = useText();
-  const [panel, setPanel] = useState<'audio' | 'shortcuts' | 'writing' | 'privacy'>('audio');
+  useEffect(() => {
+    stopMicTest();
+    setCapturingTarget(null);
+  }, [panel]);
   const [heard, setHeard] = useState('');
   const [written, setWritten] = useState('');
   const [micError, setMicError] = useState(false);
@@ -448,7 +456,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             onClick={() => {
               stopMicTest();
               setCapturingTarget(null);
-              setPanel(id);
+              onPanel(id);
             }}
           >
             {label}

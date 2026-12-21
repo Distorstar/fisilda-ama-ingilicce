@@ -13,6 +13,7 @@ import type {
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import { setupIssues } from '../../../shared/setup';
 import { micAction } from '../../../shared/studio';
+import type { SettingsPanelId } from './SettingsPanel';
 import { SetupCard } from './SetupCard';
 import { Copy, Icon, useText } from './Ui';
 
@@ -31,7 +32,7 @@ interface Props {
   downloading: boolean;
   result: DictationCompletedEvent | null;
   update: (patch: Partial<AppSettings>) => Promise<void>;
-  open: (tab: AppTabId) => void;
+  open: (tab: AppTabId, panel?: SettingsPanelId) => void;
   forget: () => void;
   refreshCaps: () => Promise<void>;
 }
@@ -56,17 +57,35 @@ function Wave({ levels }: { levels: number[] | null }) {
   );
 }
 
+function sample(settings: AppSettings, source: boolean) {
+  return source
+    ? 'Bu raporu üç değil beş maddede özetle.'
+    : settings.mode === 'tr-to-en'
+      ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
+      : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.';
+}
+
 function Preview({ settings, source }: { settings: AppSettings; source: boolean }) {
   const t = useText();
-  const [input, setInput] = useState(
-    source
-      ? 'Bu raporu üç değil beş maddede özetle.'
-      : settings.mode === 'tr-to-en'
-        ? 'Could you please review the api and give me 3, sorry 5 suggestions?'
-        : 'Şey, yarın saat ikide, hayır pardon saat üçte buluşalım.',
-  );
+  const [input, setInput] = useState(() => sample(settings, source));
   const [preview, setPreview] = useState<CleanupPreviewResult | null>(null);
   const [running, setRunning] = useState(false);
+  const touched = useRef(false);
+  const generation = useRef(0);
+  const signature =
+    String(source) +
+    settings.translation +
+    settings.mode +
+    settings.sameLanguageSource +
+    settings.cleanupTier +
+    settings.tone +
+    settings.selfCorrections +
+    JSON.stringify(settings.terms);
+  useEffect(() => {
+    generation.current++;
+    setPreview(null);
+    if (!touched.current) setInput(sample(settings, source));
+  }, [signature]);
   return (
     <details className="preview">
       <summary>
@@ -91,16 +110,16 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
           e.preventDefault();
           if (!input.trim() || running) return;
           setRunning(true);
+          const asked = generation.current;
           try {
-            setPreview(
-              await window.sozyaz.testSmartCleanup(
-                input,
-                settings.mode,
-                settings.cleanupTier === 'rules-and-llm',
-                settings.sameLanguageSource,
-                source,
-              ),
+            const next = await window.sozyaz.testSmartCleanup(
+              input,
+              settings.mode,
+              settings.cleanupTier === 'rules-and-llm',
+              settings.sameLanguageSource,
+              source,
             );
+            if (asked === generation.current) setPreview(next);
           } finally {
             setRunning(false);
           }
@@ -112,6 +131,7 @@ function Preview({ settings, source }: { settings: AppSettings; source: boolean 
           aria-label={t('Deneme metni', 'Sample text')}
           disabled={running}
           onChange={(e) => {
+            touched.current = true;
             setInput(e.target.value);
             setPreview(null);
           }}
@@ -660,16 +680,6 @@ export function DictateStudio({
       </p>
       <Preview
         source={translating && translatorReady && settings.translation === 'source'}
-        key={
-          settings.translation +
-          translatorReady +
-          settings.mode +
-          settings.sameLanguageSource +
-          settings.cleanupTier +
-          settings.tone +
-          settings.selfCorrections +
-          JSON.stringify(settings.terms)
-        }
         settings={settings}
       />
     </>

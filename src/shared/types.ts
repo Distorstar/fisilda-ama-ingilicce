@@ -227,6 +227,7 @@ export interface SystemCapabilities {
   accessibilityTrusted: boolean;
   modelsCacheDir: string;
   bundledModelsDir: string;
+  settingsIssue?: 'corrupt' | 'unreadable' | 'partial';
 }
 
 export const MAX_SECONDS = 300;
