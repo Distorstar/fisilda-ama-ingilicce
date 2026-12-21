@@ -65,6 +65,83 @@ const DOUBLED_WORD_EXCEPTIONS = new Set([
   'kolay',
 ]);
 
+const STUTTER_WORDS = new Set([
+  'ben',
+  'sen',
+  'o',
+  'biz',
+  'siz',
+  'bu',
+  'şu',
+  'bunu',
+  'şunu',
+  'onu',
+  'bana',
+  'sana',
+  'ona',
+  've',
+  'veya',
+  'ama',
+  'çünkü',
+  'ki',
+  'de',
+  'da',
+  'mi',
+  'mı',
+  'mu',
+  'mü',
+  'ile',
+  'için',
+  'gibi',
+  'ne',
+  'şey',
+  'yani',
+  'hani',
+  'evet',
+  'hayır',
+  'tamam',
+  'peki',
+  'lütfen',
+  'eğer',
+  'yüzde',
+  'the',
+  'a',
+  'an',
+  'to',
+  'of',
+  'in',
+  'on',
+  'at',
+  'is',
+  'are',
+  'it',
+  'i',
+  'you',
+  'we',
+  'and',
+  'but',
+  'or',
+  "let's",
+  'this',
+  'for',
+  'with',
+  'my',
+  'your',
+  'if',
+]);
+
+const SEY_HESITATION_PREV_WORDS = new Set([
+  've',
+  'ama',
+  'yani',
+  'hani',
+  'işte',
+  'ya',
+  'ee',
+  'çünkü',
+  'mesela',
+]);
+
 const SELF_CORRECTION_MARKERS = [
   'sorry,?\\s*i mean',
   'no,\\s*actually',
@@ -94,14 +171,12 @@ const SELF_CORRECTION_MARKERS = [
   'yok,\\s*pardon',
   'yok\\s+pardon',
   'pardon,?\\s*yani',
-  'make\\s+that',
   'scratch\\s+that',
-  'son\\s+cümleyi\\s+sil',
   'düzeltiyorum',
 ];
 
 const SELF_CORRECTION_REGEX = new RegExp(
-  `[.,;:\\-]?\\s+\\b(${SELF_CORRECTION_MARKERS.join('|')})\\b[,;:\\-]?\\s+`,
+  `[.,;:\\-\uE002]?\\s+\\b(${SELF_CORRECTION_MARKERS.join('|')})\\b[,;:\\-]?\\s+`,
   'iu',
 );
 
@@ -116,29 +191,58 @@ function normalizeToken(token: string): string {
  * - "Deploy to staging, sorry I mean production"
  * - "Saat ikide, hayır pardon saat üçte buluşalım"
  * - "Salı günü, yok hayır çarşamba günü toplantı yapalım"
+ *
+ * Markers that also occur in ordinary speech ("actually no errors", "no wait time",
+ * "düzeltiyorum") only count when punctuation sets them off and the repair aligns, so an
+ * unanchored, unpunctuated correction like "Deploy to staging no wait production" stays
+ * visible instead of a guessed word being deleted.
  */
 function resolveSelfCorrections(text: string): string {
-  let current = correctValues(text);
+  let current = maskNonTerminalPeriods(correctValues(text));
+  let skipFrom = 0;
+  let edits = 0;
 
-  for (let pass = 0; pass < 4; pass++) {
-    const match = SELF_CORRECTION_REGEX.exec(current);
+  while (edits < 8) {
+    const match = SELF_CORRECTION_REGEX.exec(current.slice(skipFrom));
     if (!match || match.index === undefined) {
       break;
     }
+    match.index += skipFrom;
+    const skip = () => {
+      skipFrom = match.index + match[0].length - 1;
+    };
+
+    const marker = match[1];
+    const punctuatedBefore = /^[.,;:\-\uE002]/u.test(match[0]);
+    const punctuatedAfter = /[,;:-]\s*$/u.test(match[0]);
+    const isScratch = /^scratch\s+that$/iu.test(marker);
+    const isExplicitRepair = /^(?:sorry,?\s*i mean|pardon,?\s*yani)$/iu.test(marker);
+    const isApology = !isExplicitRepair && /sorry|pardon/iu.test(marker);
+    const isDuzeltiyorum = /^düzeltiyorum$/iu.test(marker);
+    const isNegation = !isScratch && !isExplicitRepair && !isApology && !isDuzeltiyorum;
+    if ((isNegation || isDuzeltiyorum) && !punctuatedBefore) {
+      skip();
+      continue;
+    }
+    const allowFallback =
+      isScratch ||
+      isExplicitRepair ||
+      (isApology && punctuatedBefore) ||
+      (isDuzeltiyorum && punctuatedAfter);
 
     const beforeMarker = current.slice(0, match.index);
     const afterMarker = current.slice(match.index + match[0].length);
     if (!afterMarker.trim()) {
       current = beforeMarker.trim();
+      skipFrom = 0;
+      edits++;
       continue;
     }
 
-    // Limit left repair scope to the current sentence
-    const lastBoundary = Math.max(
-      beforeMarker.lastIndexOf('.'),
-      beforeMarker.lastIndexOf('!'),
-      beforeMarker.lastIndexOf('?'),
-    );
+    // Limit left repair scope to the current sentence. A period ends one only when whitespace
+    // follows, so the periods inside "p.m." or "3.5" and before a comma ("a.m.,") do not
+    const boundary = /^[\s\S]*(?:[!?]|\.(?=\s))/u.exec(current.slice(0, match.index + 1));
+    const lastBoundary = boundary ? boundary[0].length - 1 : -1;
     const sentencePrefix = lastBoundary >= 0 ? beforeMarker.slice(0, lastBoundary + 1) : '';
     const activeClause = (
       lastBoundary >= 0 ? beforeMarker.slice(lastBoundary + 1) : beforeMarker
@@ -148,7 +252,13 @@ function resolveSelfCorrections(text: string): string {
     const rightWords = afterMarker.trim().split(/\s+/).filter(Boolean);
 
     if (leftWords.length === 0 || rightWords.length === 0) {
+      if (!allowFallback) {
+        skip();
+        continue;
+      }
       current = `${beforeMarker} ${afterMarker}`;
+      skipFrom = 0;
+      edits++;
       continue;
     }
 
@@ -175,7 +285,12 @@ function resolveSelfCorrections(text: string): string {
     }
 
     // A complete restart discards just the last clause, never an earlier sentence.
-    if (/scratch\s+that|son\s+cümleyi\s+sil/iu.test(match[1])) cutIndex = 0;
+    if (isScratch) cutIndex = 0;
+
+    if (cutIndex === -1 && !allowFallback) {
+      skip();
+      continue;
+    }
 
     // Strategy 3: Fallback — replace after comma inside last 3 words, or replace the single last wrong token
     if (cutIndex === -1) {
@@ -193,6 +308,8 @@ function resolveSelfCorrections(text: string): string {
     const keptLeft = leftWords.slice(0, cutIndex).join(' ');
     const joinedLeft = [sentencePrefix.trim(), keptLeft].filter(Boolean).join(' ');
     current = [joinedLeft, afterMarker.trim()].filter(Boolean).join(' ');
+    skipFrom = 0;
+    edits++;
   }
 
   return current;
@@ -201,6 +318,12 @@ function resolveSelfCorrections(text: string): string {
 function stripFillers(text: string, allowCorrections: boolean): string {
   let out = text;
 
+  // A filler that opens a sentence takes its own comma with it, so the sentence break survives
+  out = out.replace(
+    /([.!?])\s+(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+|[Iı]ı+|e{3,}|ö{3,}|m{3,})\s*,?\s+(?=\S)/giu,
+    '$1 ',
+  );
+
   // Strip English & international hesitation fillers (requires err+ with 2+ r's so Turkish "er" is preserved)
   out = out.replace(
     /(?:^|[\s,]+)\b(?:uh+|um+|erm+|err+|uhh+|umm+|hmm+|emm+)\b(?=[,\s.!?]|$)/giu,
@@ -208,26 +331,30 @@ function stripFillers(text: string, allowCorrections: boolean): string {
   );
 
   // Strip elongated Turkish hesitation sounds (requires 2+ ı or 3+ e/ö/m so valid words like "o", "e" are safe)
-  out = out.replace(/(?:^|[\s,]+)(?:ı{2,}|e{3,}|ö{3,}|m{3,})(?=[,\s.!?]|$)/giu, ' ');
+  out = out.replace(/(?:^|[\s,]+)(?:[Iı]ı+|e{3,}|ö{3,}|m{3,})(?=[,\s.!?]|$)/giu, ' ');
 
   // Strip parenthetical "you know"
   out = out.replace(/(?:^|,\s*)you know(?=[,.!?]|$)/giu, (m) => (m.startsWith(',') ? ',' : ' '));
 
   // Strip leading, comma-isolated, or trailing "I mean" filler (keeping mid-sentence uses like "what I mean is")
-  if (allowCorrections) out = out.replace(/^I mean[,\s]+/iu, '');
+  if (allowCorrections) out = out.replace(/^I mean,\s*/iu, '');
   if (allowCorrections) out = out.replace(/,\s*\bI mean\b\s*,/giu, ',');
   if (allowCorrections) out = out.replace(/(?:,\s*|\s+)\bI mean\b\s*([.!?]*)$/iu, '$1');
 
   // Strip leading/comma-isolated Turkish "yani" and "hani"
   out = out.replace(/^(?:yani|hani)[,\s]+/iu, '');
   out = out.replace(/([.!?]\s+)(?:yani|hani)[,\s]+/giu, '$1');
-  out = out.replace(/,\s*(?:yani|hani)(?=[,\s.!?]|$)/giu, '');
+  out = out.replace(
+    /,\s*(?:yani|hani)(?=\s*,|[\s.!?]|$)/giu,
+    (m: string, offset: number, whole: string) =>
+      /^\s*,/u.test(whole.slice(offset + m.length)) ? '' : ',',
+  );
   out = out.replace(/\s+(?:yani|hani)\s*([.!?]*)$/iu, '$1');
 
   // Strip "yani şey" / "şey yani" filler clusters
   out = out.replace(/\b(?:yani\s+şey|şey\s+yani)\b[,\s]*/giu, ' ');
 
-  // Strip standalone filler "şey" ONLY when NOT preceded by Turkish determiners/quantifiers
+  // Strip standalone filler "şey" only on signs of hesitation, never after Turkish determiners/quantifiers
   const tokens = out.split(/\s+/).filter(Boolean);
   const filteredTokens: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -239,10 +366,13 @@ function stripFillers(text: string, allowCorrections: boolean): string {
       const prevRaw = filteredTokens.length > 0 ? filteredTokens[filteredTokens.length - 1] : '';
       const prevNorm = normalizeToken(prevRaw);
       const isProtected = prevNorm !== '' && TURKISH_SEY_PROTECTED_PREV_WORDS.has(prevNorm);
+      const isHesitation =
+        filteredTokens.length === 0 ||
+        /[,.!?;:]$/u.test(prevRaw) ||
+        rawTok.endsWith(',') ||
+        SEY_HESITATION_PREV_WORDS.has(prevNorm);
 
-      // Also keep if it looks like a deliberate predicate ("tek şey", "güzel bir şey" -> "bir" handles it;
-      // if preceded by comma/nothing or filler, drop it)
-      if (!isProtected) {
+      if (!isProtected && isHesitation) {
         const trailingPunct = rawTok.match(/[.,!?]+$/)?.[0] ?? '';
         if (
           trailingPunct &&
@@ -264,7 +394,7 @@ function stripFillers(text: string, allowCorrections: boolean): string {
   return filteredTokens.join(' ');
 }
 
-function collapseStutters(text: string): string {
+function collapseStutters(text: string, conservative: boolean): string {
   // Collapse adjacent identical words (case-insensitive) e.g. "the the", "let's let's", "ben ben"
   let prev = '';
   let curr = text;
@@ -273,7 +403,11 @@ function collapseStutters(text: string): string {
     curr = curr.replace(
       /(?<![\p{L}\p{N}_])([\p{L}'’]+)\s+\1(?![\p{L}\p{N}_])/giu,
       (full, word: string) => {
-        if (DOUBLED_WORD_EXCEPTIONS.has(word.toLocaleLowerCase('tr-TR'))) {
+        const lower = word.toLocaleLowerCase('tr-TR');
+        if (DOUBLED_WORD_EXCEPTIONS.has(lower)) {
+          return full;
+        }
+        if (conservative && !STUTTER_WORDS.has(lower) && !STUTTER_WORDS.has(word.toLowerCase())) {
           return full;
         }
         return word;
@@ -323,15 +457,31 @@ function normalizeTechTerms(text: string): string {
 }
 
 const TURKISH_CHAR_REGEX = /[ğüşıöçİĞÜŞÖÇ]/u;
+const ABBREVIATION_END =
+  /(?<![\p{L}\p{N}_])(?:vb|vs|vd|örn|bkz|dr|prof|doç|sn|av|e\.g|i\.e|etc|approx|mr|mrs|ms|a\.m|p\.m|fig|inc|ltd)\.$/iu;
+
+// An ordinal ("3. satırı") or abbreviation ("vb. alanları") followed by a lower-case word is
+// not a sentence end; decide it from the dictated casing, before fillers and tone change it.
+function maskNonTerminalPeriods(text: string): string {
+  return text.replace(/\.(?=\s+\p{Ll})/gu, (dot, offset: number, whole: string) => {
+    const before = whole.slice(0, offset + 1);
+    return /\p{N}\.$/u.test(before) || ABBREVIATION_END.test(before) ? '\uE002' : dot;
+  });
+}
+
+const TURKISH_QUESTION_END =
+  /(?<![\p{L}\p{N}_])m[ıiuü](?:y[ıiuü]m|s[ıiuü]n|y[ıiuü]z|s[ıiuü]n[ıiuü]z|yd[ıiuü]|ym[ıiuü]ş)?$/iu;
 
 function cleanupPunctuationAndCasing(
   text: string,
   targetLanguage: 'english' | 'turkish' | 'auto',
 ): string {
   let out = text
+    .replace(/\uE002(?=\s*(?:[,.;:!?]|$))/gu, '.')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .replace(/([,.;:!?])\1+/g, (match) => (match.startsWith('...') ? '...' : match[0]))
+    .replace(/([!?])\.(?!\.)/g, '$1')
     .replace(/,\s*([.!?])/g, '$1')
     .replace(/^[,;:\s]+/, '')
     .replace(/[,;]+$/g, '')
@@ -353,13 +503,13 @@ function cleanupPunctuationAndCasing(
 
   // Ensure standalone English pronoun "i" is capitalized when targeting English
   if (targetLanguage === 'english') {
-    out = out.replace(/(?<![\p{L}\p{N}_])i(?![\p{L}\p{N}_])/gu, 'I');
+    out = out.replace(/(?<![\p{L}\p{N}_])i(?!\.e[.\uE002])(?![\p{L}\p{N}_])/gu, 'I');
   }
 
   // Add terminal period for full clauses (>= 2 words) lacking terminal punctuation
   const wordCount = out.split(/\s+/).filter(Boolean).length;
   if (wordCount >= 2 && !/[.!?:;…]$/.test(out)) {
-    out += '.';
+    out += isTurkish && TURKISH_QUESTION_END.test(out) ? '?' : '.';
   }
 
   return out;
@@ -378,18 +528,25 @@ function cleanParagraph(rawText: string, options: CleanupOptions): string {
   // Mask verbatim spans before modifying punctuation, casing or correction cues.
   const literals: string[] = [];
   const masked = rawText
-    .replace(/[\uE000\uE001]/gu, '')
+    .replace(/[\uE000-\uE002]/gu, '')
     .replace(literalPattern, (part) => '\uE000' + (literals.push(part) - 1) + '\uE001');
   const trimmed = masked.replace(/\s+/g, ' ').trim();
   if (!trimmed) return '';
 
-  let out = options.selfCorrections === false ? trimmed : resolveSelfCorrections(trimmed);
+  let out =
+    options.selfCorrections === false
+      ? maskNonTerminalPeriods(trimmed)
+      : resolveSelfCorrections(trimmed);
   out = stripFillers(out, options.selfCorrections !== false);
-  out = collapseStutters(out);
+  out = collapseStutters(out, options.targetLanguage !== 'english');
   out = normalizeTechTerms(out);
+  // A masked period that a stripped filler left at the end closes the text, so the tone sees it
+  out = out.replace(/\uE002[\s.,;]*$/u, '.');
   out = applyTone(out, options.tone);
   out = cleanupPunctuationAndCasing(out, options.targetLanguage);
-  return out.replace(/\uE000(\d+)\uE001/gu, (_, n) => literals[Number(n)]);
+  return out
+    .replace(/\uE002/gu, '.')
+    .replace(/\uE000(\d+)\uE001/gu, (_, n) => literals[Number(n)]);
 }
 
 export function buildCleanupChatMessages(

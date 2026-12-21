@@ -4,6 +4,7 @@ import {
   deterministicSmartCleanup,
   validateCleanedOutput,
 } from '../src/main/cleanup/smartCleanup';
+import { translationChunks } from '../src/main/ml/translation';
 
 describe('deterministicSmartCleanup', () => {
   it('strips Turkish fillers while strictly preserving genuine Turkish "şey" phrases', () => {
@@ -136,6 +137,204 @@ describe('deterministicSmartCleanup', () => {
       }),
     ).toBe('İlk önce şunu kontrol edelim.');
   });
+});
+
+describe('spoken correction markers inside ordinary sentences', () => {
+  it.each([
+    ['english', 'There are actually no errors in the log.'],
+    ['english', 'Please make that function async.'],
+    ['english', 'Can you make that button bigger?'],
+    ['english', 'There is no wait time between requests.'],
+    ['english', 'We actually no longer need this function.'],
+    ['english', 'I mean it when I say this is urgent.'],
+    ['english', 'I checked the logs, actually no errors were found.'],
+    ['turkish', 'Kodu düzeltiyorum şimdi testleri çalıştır'],
+    ['turkish', 'Ben bu hatayı düzeltiyorum, sen de testleri yaz'],
+    ['turkish', 'Dosyada sorun yok, pardon bir bakayım'],
+    ['turkish', 'Metni düzelt, son cümleyi sil ve özetle'],
+  ] as const)('keeps every word of %s "%s"', (targetLanguage, input) => {
+    const expected = /[.?]$/u.test(input) ? input : input + '.';
+    expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+  });
+
+  it.each([
+    ['english', 'Deploy to staging, no wait to production', 'Deploy to production.'],
+    ['english', 'Send it at two, actually no, at three.', 'Send it at three.'],
+    ['turkish', "Raporu Ali'ye, düzeltiyorum, Ayşe'ye gönder", "Raporu Ayşe'ye gönder."],
+    ['english', 'I mean, we should refactor this.', 'We should refactor this.'],
+    ['english', 'Deploy to staging sorry I mean production', 'Deploy to production.'],
+    ['english', 'Send the report to Ali sorry I mean Ayşe.', 'Send the report to Ayşe.'],
+  ] as const)('still resolves %s "%s"', (targetLanguage, input, expected) => {
+    expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+  });
+
+  it('resolves a late correction after several ordinary uses of marker phrases', () => {
+    const input =
+      'There is no wait time. We actually no longer need it. I have no sorry excuse. ' +
+      'There is wait no queue. Deploy to staging, no wait, to production. ' +
+      'Send it at two, actually no, at three.';
+    expect(deterministicSmartCleanup(input, { targetLanguage: 'english' })).toBe(
+      'There is no wait time. We actually no longer need it. I have no sorry excuse. ' +
+        'There is wait no queue. Deploy to production. Send it at three.',
+    );
+  });
+});
+
+describe('Turkish fidelity', () => {
+  it.each([
+    ['turkish', 'Madde madde yaz', 'Madde madde yaz.'],
+    ['turkish', 'Hemen hemen bitti', 'Hemen hemen bitti.'],
+    ['turkish', 'Zaman zaman hata veriyor', 'Zaman zaman hata veriyor.'],
+    ['turkish', 'Bu bu fonksiyon çalışmıyor', 'Bu fonksiyon çalışmıyor.'],
+    ['turkish', 'İki şey istiyorum hız ve güvenlik', 'İki şey istiyorum hız ve güvenlik.'],
+    ['turkish', 'En önemli şey güvenlik', 'En önemli şey güvenlik.'],
+    ['turkish', 'Kodu incele ve şey testleri yaz', 'Kodu incele ve testleri yaz.'],
+    ['turkish', 'Bunu, şey, veritabanına kaydet', 'Bunu, veritabanına kaydet.'],
+    [
+      'turkish',
+      'kullanıcı adı, e-posta vb. alanları ekle',
+      'Kullanıcı adı, e-posta vb. alanları ekle.',
+    ],
+    ['english', 'use a queue, i.e. a list of jobs', 'Use a queue, i.e. a list of jobs.'],
+    ['english', 'first do this. then do that', 'First do this. Then do that.'],
+    ['turkish', 'Bunu sil, yani tamamen kaldır', 'Bunu sil, tamamen kaldır.'],
+    ['turkish', 'Kodu incele, yani, hataları bul.', 'Kodu incele, hataları bul.'],
+    ['turkish', 'Kodu incele, yani.', 'Kodu incele.'],
+    [
+      'turkish',
+      'Kod çalışmıyor, hani dün konuştuğumuz hata var ya.',
+      'Kod çalışmıyor, dün konuştuğumuz hata var ya.',
+    ],
+    ['turkish', 'Bu çalışıyor mu', 'Bu çalışıyor mu?'],
+    ['turkish', 'geldi mi gitti mi bilmiyorum', 'Geldi mi gitti mi bilmiyorum.'],
+    ['auto', 'madde madde yaz', 'Madde madde yaz.'],
+    ['turkish', 'Iıı, kodu incele.', 'Kodu incele.'],
+    ['turkish', 'Bölüm II hazır.', 'Bölüm II hazır.'],
+    ['turkish', 'Cevap 42. Yani bunu yaz.', 'Cevap 42. Bunu yaz.'],
+    ['turkish', 'Toplam 15. Şey, bunu rapora ekle.', 'Toplam 15. Bunu rapora ekle.'],
+    [
+      'english',
+      'Set the retry count to 3. Uh then run the tests.',
+      'Set the retry count to 3. Then run the tests.',
+    ],
+    ['turkish', 'Kodu incele, yani, hani, hataları bul', 'Kodu incele, hataları bul.'],
+    ['turkish', 'Kodu incele, hani, yani, hataları bul', 'Kodu incele, hataları bul.'],
+    ['turkish', 'Eee, yani, hani nasıl desem, kodu sadeleştir.', 'Nasıl desem, kodu sadeleştir.'],
+    ['turkish', 'Kodu incele. Iıı, testleri yaz.', 'Kodu incele. Testleri yaz.'],
+    ['turkish', 'Port 8080. Iıı, sunucuyu yeniden başlat.', 'Port 8080. Sunucuyu yeniden başlat.'],
+    ['english', 'Open the file. Um, then run the tests.', 'Open the file. Then run the tests.'],
+  ] as const)('%s "%s"', (targetLanguage, input, expected) => {
+    expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+  });
+
+  it('does not start a new sentence after a Turkish ordinal', () => {
+    const out = deterministicSmartCleanup('listedeki 3. satırı sil', { targetLanguage: 'turkish' });
+    expect(out).toBe('Listedeki 3. satırı sil.');
+    expect(translationChunks(out)).toHaveLength(1);
+  });
+
+  it('keeps a Turkish sentence break after a number when a filler opened the next sentence', () => {
+    const out = deterministicSmartCleanup('Cevap 42. Yani bunu yaz.', {
+      targetLanguage: 'turkish',
+    });
+    expect(translationChunks(out)).toHaveLength(2);
+  });
+
+  it.each([
+    'Fix the login bug. Set the timeout to 30. Add a test for it. Do not change the API.',
+    'Set the limit to 10. Add a test for it.',
+    'Add logging, metrics, etc. Write tests for them.',
+    'Schedule it for 5 p.m. Send the invite.',
+  ])('keeps the sentence start after a number or abbreviation in prompt tone: "%s"', (input) => {
+    const out = deterministicSmartCleanup(input, { targetLanguage: 'english', tone: 'prompt' });
+    expect(out).toBe(input);
+  });
+
+  it.each([
+    ['turkish', 'Listedeki 3. pardon 4. satırı sil.', 'Listedeki 4. satırı sil.'],
+    ['english', 'Schedule it for 5 p.m. sorry 6 p.m.', 'Schedule it for 6 p.m.'],
+    ['english', 'Deploy at 3. no wait at 4', 'Deploy at 4.'],
+  ] as const)(
+    'resolves a correction right after a number or abbreviation (%s): "%s"',
+    (targetLanguage, input, expected) => {
+      expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+    },
+  );
+
+  it.each([
+    [
+      'english',
+      'Deploy at 5 p.m. to staging, no wait, to production',
+      'Deploy at 5 p.m. to production.',
+    ],
+    ['english', 'Send it at 9 a.m. to Ali, sorry I mean to Ayşe', 'Send it at 9 a.m. to Ayşe.'],
+    [
+      'english',
+      'Use a queue, i.e. a list of jobs, no wait, a list of tasks',
+      'Use a queue, i.e. a list of tasks.',
+    ],
+    [
+      'english',
+      'Use a cache, e.g. redis for sessions, sorry I mean for tokens',
+      'Use a cache, e.g. redis for tokens.',
+    ],
+    [
+      'auto',
+      'Deploy at 5 p.m. to staging, no wait, to production',
+      'Deploy at 5 p.m. to production.',
+    ],
+    [
+      'english',
+      'Upgrade to version 3.5 on Tuesday, no sorry on Wednesday',
+      'Upgrade to version 3.5 on Wednesday.',
+    ],
+    [
+      'english',
+      'Schedule the meeting at 9 a.m., no sorry at 11 a.m. tomorrow',
+      'Schedule the meeting at 11 a.m. tomorrow.',
+    ],
+  ] as const)(
+    'keeps an abbreviation or decimal intact when a later correction is resolved (%s): "%s"',
+    (targetLanguage, input, expected) => {
+      expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+      expect(deterministicSmartCleanup(input, { targetLanguage, tone: 'prompt' })).toBe(expected);
+    },
+  );
+
+  it.each([
+    ['I fixed the bug! Sorry I mean the tests are green', 'I fixed the bug! The tests are green.'],
+    ['Can you fix the bug? Sorry I mean the tests.', 'Can you fix the bug? The tests.'],
+  ])('never reaches back across a question or exclamation mark: "%s"', (input, expected) => {
+    expect(deterministicSmartCleanup(input, { targetLanguage: 'english' })).toBe(expected);
+  });
+
+  it.each([
+    ['turkish', 'kullanıcı adı, e-posta vb. yani', 'Kullanıcı adı, e-posta vb.'],
+    ['turkish', 'Bu listedeki 3. yani.', 'Bu listedeki 3.'],
+    ['english', 'Add logging, metrics, etc. um', 'Add logging, metrics, etc.'],
+  ] as const)(
+    'keeps a single period when a trailing filler follows a number or abbreviation (%s): "%s"',
+    (targetLanguage, input, expected) => {
+      expect(deterministicSmartCleanup(input, { targetLanguage })).toBe(expected);
+    },
+  );
+
+  it('lets the tone see the sentence end left by a trailing filler after a number', () => {
+    const out = deterministicSmartCleanup('Add 3. um', {
+      targetLanguage: 'english',
+      tone: 'casual',
+    });
+    expect(out).toBe('Can you add 3?');
+  });
+
+  it.each(['Bu çalışıyor mu? Iıı.', 'Bu çalışıyor mu? ııı.'])(
+    'drops the period of a filler stripped after a question mark: "%s"',
+    (input) => {
+      expect(deterministicSmartCleanup(input, { targetLanguage: 'turkish' })).toBe(
+        'Bu çalışıyor mu?',
+      );
+    },
+  );
 });
 
 describe('buildCleanupChatMessages', () => {
