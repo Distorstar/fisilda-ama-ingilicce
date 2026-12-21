@@ -46,6 +46,28 @@ const opts = { timeout: 1100, maxBuffer: 2048, encoding: 'utf8' as const };
 const appKit =
   "ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; JSON.stringify([app.processIdentifier, ObjC.unwrap(app.bundleIdentifier)])";
 
+export function parseFrontmostApp(stdout: string): Foreground | null {
+  try {
+    const [id, program] = JSON.parse(stdout);
+    if (!Number.isSafeInteger(id) || id <= 0 || typeof program !== 'string') return null;
+    return { program, token: String(id) };
+  } catch {
+    return null;
+  }
+}
+
+// Some window managers print a second value after the active window ('# 0x3a00007, 0x0').
+export function parseActiveWindowId(stdout: string): string | null {
+  const id = stdout.match(/#\s*(0x[0-9a-f]+)/i)?.[1];
+  return id && !/^0x0+$/i.test(id) ? id : null;
+}
+
+export function parseXWindow(stdout: string): { program: string; pid: string } | null {
+  const program = stdout.match(/WM_CLASS[^=]*=\s*"[^"]*",\s*"([^"]+)"/)?.[1];
+  if (!program) return null;
+  return { program, pid: stdout.match(/_NET_WM_PID[^=]*=\s*(\d+)/)?.[1] ?? '' };
+}
+
 export async function foregroundApp(): Promise<Foreground | null> {
   try {
     let app: Foreground | null;
@@ -54,9 +76,7 @@ export async function foregroundApp(): Promise<Foreground | null> {
       app = windows();
     } else if (process.platform === 'darwin') {
       const output = await run('/usr/bin/osascript', ['-l', 'JavaScript', '-e', appKit], opts);
-      const [id, program] = JSON.parse(output.stdout);
-      if (!Number.isSafeInteger(id) || id <= 0 || typeof program !== 'string') return null;
-      app = { program, token: String(id) };
+      app = parseFrontmostApp(output.stdout);
     } else if (
       process.platform === 'linux' &&
       process.env.DISPLAY &&
@@ -64,15 +84,12 @@ export async function foregroundApp(): Promise<Foreground | null> {
       process.env.XDG_SESSION_TYPE !== 'wayland'
     ) {
       const root = await run('/usr/bin/xprop', ['-root', '_NET_ACTIVE_WINDOW'], opts);
-      const id = root.stdout.trim().match(/0x[0-9a-f]+$/i)?.[0];
-      if (!id || id === '0x0') return null;
+      const id = parseActiveWindowId(root.stdout);
+      if (!id) return null;
       const win = await run('/usr/bin/xprop', ['-id', id, 'WM_CLASS', '_NET_WM_PID'], opts);
-      const program = win.stdout.match(/WM_CLASS[^=]*=\s*"[^"]*",\s*"([^"]+)"/)?.[1];
-      if (!program) return null;
-      app = {
-        program,
-        token: id + '/' + (win.stdout.match(/_NET_WM_PID[^=]*=\s*(\d+)/)?.[1] ?? ''),
-      };
+      const target = parseXWindow(win.stdout);
+      if (!target) return null;
+      app = { program: target.program, token: id + '/' + target.pid };
     } else return null;
     return app && validProgram(app.program) ? app : null;
   } catch {

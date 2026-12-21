@@ -793,10 +793,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             )}
             {toggle(
               'restoreClipboard',
-              t('Önceki pano metnini geri yükle', 'Restore previous clipboard text'),
+              t('Önceki pano içeriğini geri yükle', 'Restore previous clipboard'),
               t(
-                'Yalnızca düz metni geri yükler. Görsel ve biçimlendirme kaybolabilir.',
-                'Restores plain text only. Images and formatting may be lost.',
+                'Metin, biçimlendirme ve görseller geri yüklenir. Kopyalanmış dosyalar geri yüklenmeyebilir.',
+                'Restores text, formatting and images. Copied files may not be restored.',
               ),
             )}
             {toggle(
