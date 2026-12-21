@@ -16,6 +16,20 @@ describe('Çevrimdışı açılış denetimi', () => {
     ]);
   });
 
+  it.each([
+    'fe80::1',
+    'fd00::1',
+    'dead:beef::1',
+    'ab::cd',
+    'fe80::1:443',
+    'FE80::1%eth0',
+    'fe80:0:0:0:0:0:0:1:443',
+    '2001:db8::1',
+    '8.8.8.8:53',
+  ])('reports the bare IP host %s', (host) => {
+    expect(externalRequests(event({ host }))).toEqual([host]);
+  });
+
   it('allows loopback and local schemes', () => {
     const log = [
       event({ url: 'http://127.0.0.1:11434/v1/chat/completions' }),
@@ -25,6 +39,7 @@ describe('Çevrimdışı açılış denetimi', () => {
       event({ host: '127.0.0.1' }),
       event({ host: '[::1]:11434' }),
       event({ host: '::1' }),
+      event({ host: '127.0.0.1:8080' }),
       event({ url: 'file:///opt/Sozyaz/resources/app.asar/out/renderer/index.html' }),
       event({ url: 'devtools://devtools/bundled/inspector.html' }),
       event({ url: 'data:text/html;charset=utf-8,%3Ch1%3E' }),

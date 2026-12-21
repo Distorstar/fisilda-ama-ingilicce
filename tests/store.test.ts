@@ -197,14 +197,16 @@ describe('Settings recovery', () => {
   it('keeps history off on the next launch when the recovery write fails', async () => {
     const dir = await makeTempDir();
     const file = path.join(dir, 'settings.json');
-    await fs.writeFile(file, '{"saveHistory": false, "autoPa');
+    const bytes = '{"saveHistory": false, "autoPa';
+    await fs.writeFile(file, bytes);
     vi.spyOn(fs, 'open').mockRejectedValueOnce(
       Object.assign(new Error('no space'), { code: 'ENOSPC' }),
     );
     const store = new AppStore(dir);
     await store.load();
     expect(store.issue).toBe('corrupt');
-    expect(await fs.readdir(dir)).toEqual(['settings.json.corrupt']);
+    expect((await fs.readdir(dir)).sort()).toEqual(['settings.json', 'settings.json.corrupt']);
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
     vi.restoreAllMocks();
 
     const next = new AppStore(dir);
@@ -293,6 +295,12 @@ describe('Settings recovery', () => {
     await next.load();
     expect(next.issue).toBeUndefined();
     expect(next.getSettings()).toEqual({ ...DEFAULT_SETTINGS, autoPaste: false });
+
+    await fs.rm(file);
+    const fresh = new AppStore(dir);
+    await fresh.load();
+    expect(fresh.issue).toBeUndefined();
+    expect(fresh.getSettings()).toEqual(DEFAULT_SETTINGS);
   });
 
   it('stays in memory when the new settings file cannot be written after a read error', async () => {
@@ -308,13 +316,17 @@ describe('Settings recovery', () => {
     expect(store.issue).toBe('unreadable');
     await store.updateSettings({ autoPaste: false });
     expect(store.getSettings().autoPaste).toBe(false);
-    expect(await fs.readdir(dir)).toEqual(['settings.json.corrupt']);
+    expect((await fs.readdir(dir)).sort()).toEqual([
+      'settings.json.corrupt',
+      'settings.json.recovering',
+    ]);
     vi.restoreAllMocks();
 
     const next = new AppStore(dir);
     await next.load();
     expect(next.issue).toBe('corrupt');
     expect(next.getSettings()).toMatchObject({ saveHistory: false, autoPaste: true });
+    expect((await fs.readdir(dir)).sort()).toEqual(['settings.json', 'settings.json.corrupt']);
   });
 
   it('uses plain defaults on a fresh install', async () => {
@@ -362,6 +374,67 @@ describe('Settings recovery', () => {
     await updated.load();
     expect(updated.getSettings()).toMatchObject({ profileId: 'mail', profiles: [ai, mail] });
     expect(updated.issue).toBeUndefined();
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+  });
+
+  it('saves a repaired current file once so later launches are clean', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    const bytes = JSON.stringify({
+      _schemaVersion: 2,
+      saveHistory: false,
+      profiles: [{ id: 'x', name: 5 }],
+    });
+    await fs.writeFile(file, bytes);
+    const first = new AppStore(dir);
+    await first.load();
+    expect(first.issue).toBe('partial');
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+
+    const copy = vi.spyOn(fs, 'copyFile');
+    for (let launch = 2; launch <= 3; launch++) {
+      const store = new AppStore(dir);
+      await store.load();
+      expect(store.issue).toBeUndefined();
+      expect(store.getSettings()).toEqual(first.getSettings());
+    }
+    expect(copy).not.toHaveBeenCalled();
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+    expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toMatchObject({
+      _schemaVersion: 2,
+      saveHistory: false,
+      profiles: [],
+    });
+  });
+
+  it('leaves a file from a newer version as it is', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    const bytes = JSON.stringify({ _schemaVersion: 3, tone: 'pirate', autoPaste: false });
+    await fs.writeFile(file, bytes);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.issue).toBe('partial');
+    expect(store.getSettings()).toMatchObject({ tone: DEFAULT_SETTINGS.tone, autoPaste: false });
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
+  });
+
+  it.each([
+    ['a damaged file', '{"saveHistory": false, "autoPa'],
+    ['a partly invalid file', JSON.stringify({ _schemaVersion: 2, profiles: [5] })],
+  ])('starts fresh when settings.json is deleted after recovering %s', async (_name, bytes) => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.writeFile(file, bytes);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.issue).toBeDefined();
+    await fs.rm(file);
+
+    const next = new AppStore(dir);
+    await next.load();
+    expect(next.issue).toBeUndefined();
+    expect(next.getSettings()).toEqual(DEFAULT_SETTINGS);
     expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
   });
 

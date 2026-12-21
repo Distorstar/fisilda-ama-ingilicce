@@ -42,6 +42,14 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      # The headless launch flags are Linux-only. Runs before prepare-bundle,
+      # as in check.yml, so no bundled model is present yet.
+      - if: matrix.target == 'linux'
+        run: npm run build
+      - if: matrix.target == 'linux'
+        run: npm run smoke-test -- --user-data-dir="$(mktemp -d)"
+      - if: matrix.target == 'linux'
+        run: npm run offline-check
       - run: npm run package:${{ matrix.target }}
         env:
           ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'

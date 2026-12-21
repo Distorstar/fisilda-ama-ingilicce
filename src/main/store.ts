@@ -28,6 +28,7 @@ export class AppStore {
   private readonly dataDir: string;
   private readonly settingsPath: string;
   private readonly corruptPath: string;
+  private readonly recoveryPath: string;
   private readonly historyPath: string;
   private settings: AppSettings = { ...DEFAULT_SETTINGS };
   private history: HistoryEntry[] = [];
@@ -40,6 +41,7 @@ export class AppStore {
     this.dataDir = userDataDir;
     this.settingsPath = path.join(userDataDir, 'settings.json');
     this.corruptPath = path.join(userDataDir, 'settings.json.corrupt');
+    this.recoveryPath = path.join(userDataDir, 'settings.json.recovering');
     this.historyPath = path.join(userDataDir, 'history.json');
   }
 
@@ -74,8 +76,11 @@ export class AppStore {
     }
   }
 
-  private async persistDuringLoad(): Promise<void> {
-    await this.persistSettings(this.settings).catch(() => undefined);
+  private persistDuringLoad(): Promise<boolean> {
+    return this.persistSettings(this.settings).then(
+      () => true,
+      () => false,
+    );
   }
 
   public async load(): Promise<void> {
@@ -93,15 +98,16 @@ export class AppStore {
     }
 
     if (raw === undefined && !this.settingsIssue) {
-      // A backup without settings.json means an earlier recovery write failed,
-      // so this is not a fresh install.
-      const recovering = await fs.access(this.corruptPath).then(
+      // The marker outlives a failed write after settings.json was set aside,
+      // so this is not a fresh install. A backup alone is a finished recovery.
+      const recovering = await fs.access(this.recoveryPath).then(
         () => true,
         () => false,
       );
       if (recovering) this.settingsIssue = 'corrupt';
       this.settings = recovering ? { ...FAIL_CLOSED } : { ...DEFAULT_SETTINGS };
-      await this.persistDuringLoad();
+      if ((await this.persistDuringLoad()) && recovering)
+        await fs.rm(this.recoveryPath, { force: true }).catch(() => undefined);
     } else if (raw !== undefined) {
       let parsed: unknown;
       try {
@@ -110,7 +116,7 @@ export class AppStore {
         parsed = undefined;
       }
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+        await fs.copyFile(this.settingsPath, this.corruptPath).catch(() => undefined);
         this.settingsIssue = 'corrupt';
         this.settings = { ...FAIL_CLOSED };
         await this.persistDuringLoad();
@@ -118,9 +124,13 @@ export class AppStore {
         const { _schemaVersion: version = 1, ...cleanSettings } = parsed as PersistedSettingsFile;
         const out: { repaired?: boolean } = {};
         let merged = readSettings(cleanSettings, DEFAULT_SETTINGS, false, out);
+        let backedUp = false;
         if (out.repaired) {
           this.settingsIssue = 'partial';
-          await fs.copyFile(this.settingsPath, this.corruptPath).catch(() => undefined);
+          backedUp = await fs.copyFile(this.settingsPath, this.corruptPath).then(
+            () => true,
+            () => false,
+          );
         }
 
         if (version < CURRENT_SCHEMA_VERSION) {
@@ -133,7 +143,9 @@ export class AppStore {
           this.settings = merged;
           await this.persistDuringLoad();
         } else {
+          // A file from a newer version is left as it is until the next change.
           this.settings = merged;
+          if (backedUp && version === CURRENT_SCHEMA_VERSION) await this.persistDuringLoad();
         }
       }
     }
@@ -193,9 +205,15 @@ export class AppStore {
       this.settings = next;
       return this.getSettings();
     }
-    if (unreadable) await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+    if (unreadable) {
+      await fs.writeFile(this.recoveryPath, '');
+      await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+    }
     await this.atomicWrite(this.settingsPath, { ...next, _schemaVersion: CURRENT_SCHEMA_VERSION });
-    if (unreadable) this.settingsIssue = undefined;
+    if (unreadable) {
+      await fs.rm(this.recoveryPath, { force: true }).catch(() => undefined);
+      this.settingsIssue = undefined;
+    }
     this.settings = next;
     return this.getSettings();
   }
