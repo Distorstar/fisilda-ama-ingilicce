@@ -5,6 +5,7 @@ import {
   dayKey,
   filterHistory,
   groupByDay,
+  historyTotals,
   joinTakes,
 } from '../src/shared/history';
 import type { HistoryEntry } from '../src/shared/types';
@@ -101,6 +102,27 @@ describe('Geçmiş araması', () => {
   it('yalnızca boşluk içeren arama her şeyi gösterir', () => {
     expect(filterHistory(all, '   ', 'all')).toEqual(all);
     expect(filterHistory(all, '  istanbul ', 'all')).toEqual([istanbul]);
+  });
+});
+
+describe('Geçmiş özeti', () => {
+  it('kelime ve dakikayı yalnızca görünen kayıtlardan sayar', () => {
+    const long = entry({
+      finalText: 'Summarize this report in five bullet points.',
+      audioDurationMs: 30000,
+    });
+    const flagged = entry({
+      finalText: 'Pay 300 dollars',
+      needsReview: true,
+      audioDurationMs: 6000,
+    });
+    const all = [long, flagged];
+    expect(historyTotals(all)).toEqual({ words: 10, minutes: 0.6 });
+    expect(historyTotals(filterHistory(all, '', 'review'))).toEqual({ words: 3, minutes: 0.1 });
+    expect(historyTotals([])).toEqual({ words: 0, minutes: 0 });
+  });
+  it('boş metni kelime olarak saymaz', () => {
+    expect(historyTotals([entry({ finalText: '  ' })]).words).toBe(0);
   });
 });
 

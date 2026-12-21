@@ -35,6 +35,8 @@ interface Props {
   update: (patch: Partial<AppSettings>) => Promise<void>;
   open: (tab: AppTabId, panel?: SettingsPanelId) => void;
   forget: () => void;
+  follow: boolean;
+  followed: () => void;
   refreshCaps: () => Promise<void>;
 }
 
@@ -285,6 +287,8 @@ export function DictateStudio({
   update,
   open,
   forget,
+  follow,
+  followed,
   refreshCaps,
 }: Props) {
   const t = useText();
@@ -314,6 +318,14 @@ export function DictateStudio({
     el.scrollTop = el.scrollHeight;
     el.scrollIntoView({ block: 'nearest' });
   }, [result]);
+  // Text added from History arrives while Studio is closed, so the end is shown when it opens.
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el || !follow) return;
+    el.scrollTop = el.scrollHeight;
+    el.scrollIntoView({ block: 'nearest' });
+    followed();
+  }, [follow]);
   const issues = setupIssues(caps, settings);
   useEffect(() => {
     if (listening) return window.sozyaz.onLevels(setLevels);

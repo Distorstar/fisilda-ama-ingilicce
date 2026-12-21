@@ -391,8 +391,8 @@ function Editor({
       <details className="profile-options">
         <summary>
           {t(
-            'İstem düzeni, talimatlar ve yapıştırma',
-            'Prompt structure, instructions and paste keys',
+            'İstem düzeni, talimatlar, çerçeve ve yapıştırma',
+            'Prompt structure, instructions, frame and paste keys',
           )}
         </summary>
         <OutputOptions

@@ -74,7 +74,7 @@ export function SetupCard({ issues, caps, settings, open, refresh }: Props) {
       check,
     ],
     quickKeys: () => [
-      t('Bazı kısayollar kaydedilemedi: ', 'Some shortcuts could not be registered: ') +
+      t('Bazı kısayollar kullanılamıyor: ', 'Some shortcuts are unavailable: ') +
         (caps.unavailableShortcuts ?? [])
           .map((key) => formatAcceleratorForDisplay(settings[key], caps.platform))
           .join(', '),

@@ -1,7 +1,7 @@
 import { TRANSLATOR } from '../../../shared/types';
 import { Profiles, type ProfileDraft } from './Profiles';
 import { effectiveSettings, writingPatch } from '../../../shared/profiles';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatAcceleratorForDisplay } from '../../../shared/hotkeys';
 import { setupIssues } from '../../../shared/setup';
 import { tabShortcutIndex } from '../../../shared/tabs';
@@ -47,6 +47,7 @@ export function App() {
   const [phase, setPhase] = useState<HudPayload['phase']>('idle');
   const [startedAt, setStartedAt] = useState(0);
   const [draft, setDraft] = useState('');
+  const [follow, setFollow] = useState(false);
   const [result, setResult] = useState<DictationCompletedEvent | null>(null);
   const [notice, setNotice] = useState('');
   const [failed, setFailed] = useState(false);
@@ -196,7 +197,8 @@ export function App() {
     document.documentElement.lang = settings.uiLanguage;
     document.title = 'Sözyaz · ' + labels[active];
   }, [active, settings.uiLanguage]);
-  useEffect(() => {
+  // A layout effect, so Studio's own passive effects can still scroll its editor into view.
+  useLayoutEffect(() => {
     document.querySelector('main')?.scrollTo(0, 0);
   }, [active]);
   useEffect(() => {
@@ -329,13 +331,20 @@ export function App() {
                       'Your settings file was damaged, so defaults were restored. The old file was kept as settings.json.corrupt. Dictation history was turned off; you can turn it back on under Settings → Privacy & system.',
                     ),
                     unreadable: t(
-                      'Ayar dosyası şu anda okunamıyor. Varsayılan ayarlar kullanılıyor ve dikte geçmişi kapalı. Kayıtlı ayarlarınız silinmedi; Sözyaz’ı yeniden başlatmayı deneyin.',
-                      'Your settings file cannot be read right now. Default settings are in use and dictation history is off. Your saved settings were not deleted; try restarting Sözyaz.',
+                      'Ayar dosyası şu anda okunamıyor. Varsayılan ayarlar kullanılıyor ve dikte geçmişi kapalı. Kayıtlı ayarlarınız silinmedi; arayüz dili dahil hiçbir ayarı değiştirmeden Sözyaz’ı yeniden başlatın. Bir ayarı değiştirirseniz eski dosya settings.json.corrupt adıyla saklanır.',
+                      'Your settings file cannot be read right now. Default settings are in use and dictation history is off. Your saved settings were not deleted; restart Sözyaz before changing any setting, including the interface language. If you change one, the old file is kept as settings.json.corrupt.',
                     ),
-                    partial: t(
-                      'Kayıtlı profillerin veya sözlük girdilerinin bir bölümü okunamadı ve atlandı. Özgün dosya settings.json.corrupt adıyla saklandı.',
-                      'Some saved profiles or glossary entries could not be read and were skipped. The original file was kept as settings.json.corrupt.',
-                    ),
+                    partial:
+                      t(
+                        'Kayıtlı ayarların bir bölümü okunamadı; bu ayarlar atlandı veya sıfırlandı. Özgün dosya settings.json.corrupt adıyla saklandı.',
+                        'Some saved settings could not be read and were skipped or reset. The original file was kept as settings.json.corrupt.',
+                      ) +
+                      (settings.saveHistory
+                        ? ''
+                        : t(
+                            ' Dikte geçmişi kapalı; Ayarlar → Gizlilik ve sistem bölümünden açabilirsiniz.',
+                            ' Dictation history is off; you can turn it on under Settings → Privacy & system.',
+                          )),
                   }[issue]
                 }
                 <button
@@ -394,6 +403,8 @@ export function App() {
                 downloading={!!downloading}
                 open={openTab}
                 forget={() => setResult(null)}
+                follow={follow}
+                followed={() => setFollow(false)}
                 refreshCaps={refresh}
               />
             )}
@@ -408,7 +419,10 @@ export function App() {
               <HistoryList
                 entries={history}
                 save={settings.saveHistory}
-                insert={(text) => setDraft((prev) => appendTake(prev, text, true))}
+                insert={(text) => {
+                  setDraft((prev) => appendTake(prev, text, true));
+                  setFollow(true);
+                }}
                 openStudio={() => setActive('dictate')}
                 remove={async (id) => {
                   await api.deleteHistoryItem(id);

@@ -61,6 +61,17 @@ export function joinTakes(entries: HistoryEntry[]): string {
   return entries.map((e) => e.finalText).join('\n\n');
 }
 
+export function historyTotals(entries: HistoryEntry[]): { words: number; minutes: number } {
+  let words = 0;
+  let ms = 0;
+  for (const e of entries) {
+    const text = e.finalText.trim();
+    if (text) words += text.split(/\s+/u).length;
+    ms += e.audioDurationMs;
+  }
+  return { words, minutes: ms / 60000 };
+}
+
 export const ADDED_MS = 1700;
 
 export function createAddHold(onChange: (ids: ReadonlySet<string>) => void) {

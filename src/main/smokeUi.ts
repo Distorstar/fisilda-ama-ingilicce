@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import type { DictationCompletedEvent, HudPayload } from '../shared/types';
+import type { DictationCompletedEvent, HistoryEntry, HudPayload } from '../shared/types';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -300,6 +300,49 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
   await expect(
     'scratchpad: did not scroll to the new take',
     `(() => { const el = document.querySelector('#scratchpad-editor'); return !!el && el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2; })()`,
+  );
+
+  const takes = ['Run the tests and summarise the result.', 'Keep the public API unchanged.'];
+  win.webContents.send(
+    'history:changed',
+    takes.map(
+      (finalText, i) =>
+        ({
+          id: 'smoke-' + i,
+          createdAt: new Date().toISOString(),
+          mode: 'tr-to-en',
+          spokenLanguage: 'turkish',
+          rawWhisperText: finalText,
+          stage1Text: finalText,
+          finalText,
+          usedLlm: false,
+          whisperModel: 'onnx-community/whisper-base',
+          durationMs: 100,
+          audioDurationMs: 30000,
+          pasted: false,
+          pasteMethod: 'clipboard-only',
+          source: 'hotkey',
+          needsReview: i === 1,
+        }) satisfies HistoryEntry,
+    ),
+  );
+  await tab('history');
+  await expect(
+    'history: entries not shown',
+    `document.querySelectorAll('article.card').length === 2`,
+  );
+  await set('main select', 'review');
+  await expect(
+    'history: totals not limited to the shown entries',
+    `/^1 (\\/|of) 2 \\S+ · 5 (kelime|words) · 0[.,]5 (dk|min)$/.test(document.querySelector('p.meta')?.textContent ?? '')`,
+  );
+  await set('main select', 'all');
+  for (let i = 0; i < takes.length; i++)
+    await expect('history: missing add button', `__ui.press(['İsteme ekle', 'Add to prompt'])`);
+  await expect('history: missing Go to Studio', `__ui.press(['Stüdyoya git', 'Go to Studio'])`);
+  await expect(
+    'scratchpad: entries added from History are out of sight',
+    `(() => { const el = document.querySelector('#scratchpad-editor'); const box = el?.getBoundingClientRect(); const main = document.querySelector('main')?.getBoundingClientRect(); return !!el && !!box && !!main && el.value.endsWith(${JSON.stringify(takes[1])}) && el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2 && box.bottom > main.top && box.bottom <= main.bottom + 1; })()`,
   );
   process.stdout.write('SOZYAZ_UI_CHECKS_OK\n');
 }

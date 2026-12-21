@@ -3,6 +3,7 @@ import {
   createAddHold,
   filterHistory,
   groupByDay,
+  historyTotals,
   joinTakes,
   type HistoryDay,
   type HistoryFilter,
@@ -44,8 +45,7 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
       )
     : t(`${entries.length} kayıt`, `${entries.length} ${unit}`);
   const now = new Date();
-  const totalWords = entries.reduce((n, e) => n + e.finalText.trim().split(/\s+/).length, 0);
-  const duration = entries.reduce((n, e) => n + e.audioDurationMs, 0) / 60000;
+  const { words: totalWords, minutes: duration } = historyTotals(shown);
 
   function remember(next: typeof remembered) {
     remembered = next;
@@ -146,14 +146,14 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
               onChange={(e) => remember({ query: e.target.value, filter })}
             />
             <select
-              aria-label={t('Mod filtresi', 'Filter by mode')}
+              aria-label={t('Filtre', 'Filter')}
               value={filter}
               onChange={(e) => remember({ query, filter: e.target.value as HistoryFilter })}
             >
-              <option value="all">{t('Tüm modlar', 'All modes')}</option>
+              <option value="all">{t('Tüm kayıtlar', 'All entries')}</option>
               <option value="tr-to-en">{t('Çeviri', 'Translation')}</option>
               <option value="same-language">{t('Aynı dil', 'Same language')}</option>
-              <option value="review">{t('Kontrol gerekenler', 'Needs review')}</option>
+              <option value="review">{t('Kontrol edilecekler', 'Needs review')}</option>
             </select>
             <Copy text={joinTakes(shown)} label={t('Görünenleri kopyala', 'Copy shown')} />
           </div>

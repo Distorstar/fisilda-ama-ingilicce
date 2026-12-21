@@ -89,13 +89,13 @@ export function PromptFrame({
             change({ promptSuffix: next });
           }}
         >
-          {t('“Yanıtı Türkçe ver” ekle', 'Add “Answer in Turkish”')}
+          {t(`“${ANSWER_IN_TURKISH}” satırını ekle`, `Add “${ANSWER_IN_TURKISH}”`)}
         </button>
       </div>
       <p>
         {t(
-          'Yalnızca kısayolla başka bir uygulamaya yapıştırılan veya kopyalanan metne eklenir. Stüdyo taslağına ve geçmişe eklenmez. Ham dikte kısayolunda kullanılmaz.',
-          'Added only to text pasted or copied to another app with the shortcut. Not added to the Studio draft or to history. Skipped by the raw dictation shortcut.',
+          'Yalnızca kısayolla başlatılan dikte başka bir uygulamaya yapıştırılırken veya panoya kopyalanırken eklenir. Stüdyo taslağına ve geçmişe eklenmez. Ham dikte kısayolunda kullanılmaz.',
+          'Added only when a shortcut dictation is pasted into another app or copied to the clipboard. Not added to the Studio draft or to history. Skipped by the raw dictation shortcut.',
         )}
       </p>
     </>
