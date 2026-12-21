@@ -1,7 +1,7 @@
 {
   "name": "sozyaz",
   "productName": "Sözyaz",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Türkçe konuşmayı çevrimdışı İngilizce istemlere dönüştüren masaüstü dikte uygulaması.",
   "main": "./out/main/index.js",
   "author": "Ege Berk <egebozudogru@outlook.com>",
