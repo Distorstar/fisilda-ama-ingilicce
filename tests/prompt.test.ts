@@ -29,7 +29,36 @@ describe('Dictated editing', () => {
     ['Plan yap. Kodu sil. Önceki cümleyi sil.', 'Plan yap.'],
     ['One. Two. Remove the last sentence.', 'One.'],
     ['Merhaba, yeni paragraf, nasılsın', 'Merhaba\n\nnasılsın'],
+    ['Kodu incele. Tamam, baştan başla.', ''],
+    ['Write the tests. Okay, start over.', ''],
+    ['Tamam, baştan başla. Raporu yaz.', 'Raporu yaz.'],
+    ['Sorry, start over. Write a summary.', 'Write a summary.'],
+    ['Testleri yaz. Hayır, son cümleyi sil.', ''],
+    ['Plan yap. Kodu incele. Yok yok, son cümleyi sil.', 'Plan yap.'],
+    ['Plan yap. Kodu incele. Pardon, son cümleyi sil. Testleri yaz.', 'Plan yap. Testleri yaz.'],
+    ['One. Two. No, delete the last sentence.', 'One.'],
+    ['Kodu incele, tamam, baştan başla.', 'Kodu incele, tamam, baştan başla.'],
+    ['Testler geçmezse, son cümleyi sil.', 'Testler geçmezse, son cümleyi sil.'],
+    ['Kodu incele. Hayır hayır, baştan başla.', ''],
+    ['Kodu incele. Tamam, tamam, baştan başla.', ''],
+    ['Plan yap. Kodu incele. Pardon pardon, son cümleyi sil.', 'Plan yap.'],
+    ['Kodu incele. Neyse, baştan başla.', ''],
+    ['Kodu incele. Dur, baştan başla.', ''],
+    ['Plan yap. Kodu incele. Bekle, son cümleyi sil.', 'Plan yap.'],
+    ['Write the tests. Wait, start over.', ''],
+    ['Write the tests. Actually, start over.', ''],
+    ['Write the tests. No no, start over.', ''],
+    ['One. Two. Anyway, delete the last sentence.', 'One.'],
+    ['Write the tests. Otherwise, start over.', 'Write the tests. Otherwise, start over.'],
+    ['Kodu incele, neyse, baştan başla.', 'Kodu incele, neyse, baştan başla.'],
+    ['Kodu incele. Değilse, baştan başla.', 'Kodu incele. Değilse, baştan başla.'],
   ])('%s', (a, b) => expect(spokenEdits(a)).toBe(b));
+  it('runs a command after a doubled interjection through cleanup', () =>
+    expect(
+      deterministicSmartCleanup('Kodu incele. Hayır hayır, baştan başla.', {
+        targetLanguage: 'turkish',
+      }),
+    ).toBe(''));
   it('retains paragraph boundaries through cleanup and translation', async () => {
     const input = 'Kodu incele. Yeni paragraf. Özetle.';
     const source = deterministicSmartCleanup(input, { targetLanguage: 'turkish' });

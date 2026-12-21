@@ -197,6 +197,10 @@ describe('Turkish-first translation', () => {
       'Hata varsa düzelt, değilse bir şey yapma.',
       'Fix it if there is an error, otherwise do nothing.',
     ],
+    ['Hiç değilse testleri çalıştır.', 'At least run the tests.'],
+    ['Hiç değilse testleri çalıştır.', 'At the very least, run the tests.'],
+    ['Hiç değilse bir örnek ver.', 'At least give an example.'],
+    ['Hiç değilse README dosyasını güncelle.', 'At least update the README file.'],
   ])('passes the faithful translation of %s', (source, english) => {
     expect(reviewTranslation(source, english)).toBe(false);
   });
@@ -260,8 +264,18 @@ describe('Turkish-first translation', () => {
       'Fix it if there is an error, or else change the code.',
     ],
     ['Uygun değilse başka bir şey ekleme.', 'If it is unsuitable, add something else.'],
+    ['Hiç değilse bunu silme.', 'At least delete this.'],
+    ['Hiç değilse testleri çalıştır.', "At least don't run the tests."],
+    ['Hiç değilse testleri çalıştır.', "Don't even run the tests."],
+    ['Hiç değilse bir örnek ver.', 'Do not give an example at least.'],
   ])('holds %s -> %s for review', (source, english) => {
     expect(reviewTranslation(source, english)).toBe(true);
+  });
+  it('names a negation added to "hiç değilse"', () => {
+    expect(reviewReason('Hiç değilse testleri çalıştır.', "At least don't run the tests.")).toBe(
+      'negation-added',
+    );
+    expect(reviewReason('Hiç değilse bunu silme.', "At least don't delete this.")).toBeUndefined();
   });
   it('composes spoken numbers into values', () => {
     expect(quantities('iki yüz elli', 'tr').required).toEqual(['250']);

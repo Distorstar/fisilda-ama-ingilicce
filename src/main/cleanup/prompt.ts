@@ -133,6 +133,14 @@ export async function protectTranslation(
 const sentences = new Intl.Segmenter('tr', { granularity: 'sentence' });
 const commands =
   /(?:^|[.!?,;]\s*|\s+)(son cümleyi sil|önceki cümleyi sil|baştan başla|yeni paragraf|(?:delete|remove|erase) (?:the )?(?:last|previous) sentence|start (?:over|again)|new paragraph)(?=$|[,.!?:;]|\s)/giu;
+// "Tamam, baştan başla." is still a command sentence; the interjection belongs to it.
+// A conditional such as "Değilse," or "Otherwise," is not an interjection.
+const aside =
+  '(?:pardon|tamam|hayır|yok|evet|peki|neyse|dur|bekle|sorry|okay|ok|no|wait|actually|anyway)';
+const interjection = new RegExp(
+  '(?:^|[.!?]\\s+)(' + aside + '(?:,?\\s+' + aside + ')*\\s*,\\s*)$',
+  'iu',
+);
 
 // Commands only modify this recording. A quoted example or a command used
 // as part of a sentence must not erase earlier dictation.
@@ -151,10 +159,14 @@ export function spokenEdits(text: string) {
     const after = match.index! + match[0].length;
     const paragraph = command === 'yeni paragraf' || command === 'new paragraph';
     const before = match[0].slice(0, -command.length);
-    const starts = match.index === 0 || (paragraph ? /[.!?,;]/u : /[.!?]/u).test(before);
+    const lead = paragraph
+      ? undefined
+      : interjection.exec(masked.slice(0, match.index) + before)?.[1];
+    const starts = match.index === 0 || (paragraph ? /[.!?,;]/u : /[.!?]/u).test(before) || !!lead;
     const ends = after >= masked.length || /[.!?,;:]/u.test(masked[after]);
     if (!starts || !ends) continue;
     result += masked.slice(at, match.index) + before;
+    if (lead) result = result.slice(0, -lead.length);
     result = result.trimEnd().replace(/[,;:]$/, '');
     if (paragraph) result += '\n\n';
     else if (command.startsWith('start') || command === 'baştan başla') result = '';

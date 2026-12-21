@@ -122,7 +122,57 @@ const TR_LANGUAGE =
 const TR_EDINMEK = new Set(['bilgi', 'fikir', 'izlenim', 'deneyim', 'alışkanlık']);
 // Single-capital product names that normalizeTechTerms already capitalised.
 const TR_NAMES = new Set(['docker', 'kubernetes', 'react', 'electron', 'next.js', 'node.js']);
-const TR_SEQUENCE = new Set(['önce', 'sonra', 'ardından', 'ayrıca', 'şimdi', 'tamam', 'evet']);
+// Common words that open a request; none of them names a person or a product.
+const TR_OPENERS = new Set(
+  (
+    'bana sana ona bize size onlara beni seni onu bizi sizi onları bunu şunu bunları şunları ' +
+    'buna şuna bunlara şunlara bunda şunda onda bundan şundan ondan bunun şunun onun benim ' +
+    'senin bizim sizin kendi hepsini herkese bu şu o bunlar şunlar bir birkaç bazı her hiçbir ' +
+    'tüm bütün diğer başka aynı ilk son yeni eski kısa uzun daha en çok biraz şimdi önce sonra ' +
+    'ardından ayrıca hemen tekrar yeniden yine bugün yarın artık sadece yalnızca mutlaka ' +
+    'acilen gerekirse mümkünse kısaca hızlıca ' +
+    'aşağıdaki yukarıdaki iki üç dört beş altı yedi sekiz dokuz on yirmi otuz kırk elli yüz bin'
+  ).split(' '),
+);
+// Names that end like an inflected common word such as "Raporu" or "Testi".
+const TR_NAME_LIKE = new Set(
+  (
+    'gemini heroku ubuntu aslı nazlı burcu duygu duru ezgi öykü sevgi veli hakkı şükrü remzi ' +
+    'hilmi fevzi zeki ferdi fikri hüsnü necmi fehmi denizli kocaeli kayseri'
+  ).split(' '),
+);
+const TR_INTERJECTION = /^(?:pardon|tamam|tamamdır|evet|peki|hayır|merhaba|selam|hocam),$/iu;
+
+// A proper name takes its case ending after an apostrophe ("Ali'ye"), so an
+// ending written without one marks a common word: "Raporu", "Dosyayı", "Ekiplere".
+function inflected(word: string) {
+  const accusative = /([aeıioöuü])[^aeıioöuü]+([ıiuü])$/u.exec(word);
+  if (accusative && HARMONY[accusative[1]] === accusative[2]) return true;
+  if (/(?:lar(?:ın(?:a|da|dan)?|a|da|dan)|ler(?:in(?:e|de|den)?|e|de|den))$/u.test(word))
+    return true;
+  return word.length > 5 && /(?:[ıu]n(?:a|da|dan)|[iü]n(?:e|de|den))$/u.test(word);
+}
+
+// "name" keeps the capital after "Lütfen", "word" lowers it; without either
+// there is no evidence, and "Lütfen python" would be worse than no "Lütfen".
+function opener(first: string, second: string) {
+  const bare = first.replace(/,$/u, '');
+  const lower = bare.toLocaleLowerCase('tr');
+  if (
+    /['’\d]/u.test(bare) ||
+    /^.\P{Lu}*\p{Lu}/u.test(bare) ||
+    TR_NAMES.has(lower) ||
+    TR_LANGUAGE.test(bare) ||
+    /^(?:[Bb]ey|[Hh]anım)(?:['’]\p{L}+)?,?$/u.test(second)
+  )
+    return 'name';
+  if (TR_OPENERS.has(lower) || TR_PLAIN.has(lower) || TR_POLITE.has(lower)) return 'word';
+  // A vocative: "Ahmet, raporu gönder."
+  if (bare !== first) return 'name';
+  // "Kontrol et", "Yedek al": a bare noun in a compound verb.
+  if (/^(?:et|edin|al|alın|yap|yapın|ver|verin),?$/u.test(second)) return 'word';
+  if (!TR_NAME_LIKE.has(lower) && inflected(lower)) return 'word';
+}
 
 function listedVerb(word: string, before = '', after = '') {
   const lower = word.toLocaleLowerCase('tr');
@@ -143,6 +193,7 @@ function listedVerb(word: string, before = '', after = '') {
 function turkishRequest(sentence: string, tone: Tone) {
   const parts = /^(.+?)([.!]?)$/u.exec(sentence);
   if (!parts) return sentence;
+  const asked = /^lütfen[ ,]+/iu.test(parts[1]);
   const words = parts[1].replace(/^lütfen[ ,]+/iu, '').split(' ');
   const last = words.length - 1;
   if (!listedVerb(words[last], words[last - 1])) return sentence;
@@ -157,18 +208,18 @@ function turkishRequest(sentence: string, tone: Tone) {
       words[i] = (forms.get(bare.toLocaleLowerCase('tr')) ?? bare) + word.slice(bare.length);
   });
   if (tone !== 'formal') return words.join(' ') + parts[2];
-  const first = words[0];
-  const second = words[1] ?? '';
-  // Keep names: "Ali'ye", "API", "GitHub", "Ahmet Bey'e", a vocative "Ahmet," and "Docker".
-  const name =
-    /['’\d]/u.test(first) ||
-    /^.\P{Lu}*\p{Lu}/u.test(first) ||
-    TR_NAMES.has(first.toLocaleLowerCase('tr')) ||
-    TR_LANGUAGE.test(first) ||
-    (/,$/u.test(first) && !TR_SEQUENCE.has(first.slice(0, -1).toLocaleLowerCase('tr'))) ||
-    /^(?:[Bb]ey|[Hh]anım)(?:['’]\p{L}+)?,?$/u.test(second);
-  if (!name) words[0] = first.slice(0, 1).toLocaleLowerCase('tr') + first.slice(1);
-  return 'Lütfen ' + words.join(' ') + parts[2];
+  // "Tamam, testleri çalıştır." -> "Tamam, lütfen testleri çalıştırın."
+  let lead = '';
+  while (words.length > 1 && TR_INTERJECTION.test(words[0])) lead += words.shift() + ' ';
+  const please = (lead ? 'lütfen' : 'Lütfen') + ' ';
+  let said = asked;
+  if (lead && words.length > 1 && /^lütfen,?$/iu.test(words[0])) {
+    words.shift();
+    said = true;
+  }
+  const kind = opener(words[0], words[1] ?? '');
+  if (kind === 'word') words[0] = words[0].slice(0, 1).toLocaleLowerCase('tr') + words[0].slice(1);
+  return lead + (kind || said ? please : '') + words.join(' ') + parts[2];
 }
 
 function request(sentence: string, tone: Tone) {

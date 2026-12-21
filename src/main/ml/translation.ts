@@ -210,7 +210,9 @@ export function reviewReason(source: string, english: string): ReviewReason | un
   const negates = (text: string) =>
     mustNegatePattern.test(text) ||
     (/\p{L}+m[ae]d[ae]n(?!\p{L})/u.test(text) && !text.includes('önce'));
-  const mustNegate = negates(lower);
+  // "Hiç değilse" means "at least": it neither needs nor allows an English negation.
+  const plain = lower.replace(/(?<!\p{L})hiç\s+değilse(?!\p{L})/gu, ' ');
+  const mustNegate = negates(plain);
   if (
     mustNegate &&
     !/\b(?:not|no|never|without|avoid|unless|unchanged|intact|cannot|nothing|none|neither|nor|stop|refrain|untouched)\b|n['’]t\b/i.test(
@@ -230,7 +232,7 @@ export function reviewReason(source: string, english: string): ReviewReason | un
     return 'only';
   if (
     !mustNegate &&
-    !mayNegatePattern.test(lower) &&
+    !mayNegatePattern.test(plain) &&
     /\b(?:do not|never|without|cannot)\b|n['’]t\b/i.test(english)
   )
     return 'negation-added';
