@@ -2,13 +2,15 @@ import { EventEmitter } from 'node:events';
 import { createRequire } from 'node:module';
 import { app, globalShortcut } from 'electron';
 import {
+  extendsModifierChord,
   formatAcceleratorForDisplay,
   getModifierForKeycode,
   HotkeyStateMachine,
-  isElectronGlobalShortcutCompatible,
   isModifierOnlyAccelerator,
   KEY_CODES,
   parseAccelerator,
+  RepeatGate,
+  toElectronAccelerator,
   type HotkeyAction,
 } from '../shared/hotkeys';
 import { QUICK_KEYS, type QuickKey, type AppSettings } from '../shared/types';
@@ -29,6 +31,7 @@ interface UiohookKeyEvent {
 interface UiohookInstance {
   on(event: 'keydown', listener: (e: UiohookKeyEvent) => void): void;
   on(event: 'keyup', listener: (e: UiohookKeyEvent) => void): void;
+  on(event: 'mousedown' | 'wheel', listener: () => void): void;
   start(): void;
   stop(): void;
   keyTap(key: number, modifiers?: number[]): void;
@@ -60,6 +63,8 @@ export class HotkeyManager extends EventEmitter {
   private pendingModifierStartTimer: ReturnType<typeof setTimeout> | null = null;
   private altPhysicallyDown = false;
   private shiftPhysicallyDown = false;
+  private gates = new Map<string, { keyCode: number | null; gate: RepeatGate }>();
+  private keyGates = new Map<number, RepeatGate>();
 
   constructor(initialSettings: AppSettings) {
     super();
@@ -88,6 +93,8 @@ export class HotkeyManager extends EventEmitter {
       const hook = mod.uIOhook;
       hook.on('keydown', (e) => this.handleUiohookKeyDown(e));
       hook.on('keyup', (e) => this.handleUiohookKeyUp(e));
+      hook.on('mousedown', () => this.handlePointer());
+      hook.on('wheel', () => this.handlePointer());
       hook.start();
 
       this.uiohook = hook;
@@ -142,8 +149,30 @@ export class HotkeyManager extends EventEmitter {
     return false;
   }
 
+  private resetGates(): void {
+    for (const { gate } of this.gates.values()) gate.reset();
+    this.keyGates.clear();
+  }
+
+  private gateFor(keycode: number): RepeatGate {
+    let gate = this.keyGates.get(keycode);
+    if (!gate) {
+      gate = new RepeatGate();
+      this.keyGates.set(keycode, gate);
+    }
+    return gate;
+  }
+
+  private createGate(name: string, accelerator: string): RepeatGate {
+    const gate = new RepeatGate();
+    const keyCode = parseAccelerator(accelerator, process.platform)?.keyCode ?? null;
+    this.gates.set(name, { keyCode, gate });
+    return gate;
+  }
+
   public setCaptureMode(capturing: boolean): void {
     this.capturing = capturing;
+    this.resetGates();
     this.clearPendingModifierStart();
     this.stateMachine.forceIdle();
     if (capturing) {
@@ -174,6 +203,7 @@ export class HotkeyManager extends EventEmitter {
   public applySettings(settings: AppSettings): void {
     this.currentSettings = settings;
     const prevState = this.stateMachine.getState();
+    this.resetGates();
     this.clearPendingModifierStart();
     this.stateMachine.configure(settings.hotkey, settings.triggerMode, process.platform);
     if (prevState === 'locked') {
@@ -185,6 +215,7 @@ export class HotkeyManager extends EventEmitter {
   }
 
   public dispose(): void {
+    this.resetGates();
     this.clearPendingModifierStart();
     this.unregisterAllGlobalShortcuts();
     if (this.uiohook && this.uiohookActive) {
@@ -206,18 +237,20 @@ export class HotkeyManager extends EventEmitter {
     }
   }
 
-  private handleModeSwitchTrigger(): void {
-    if (this.capturing) return;
-
-    // If a modifier-only chord (like Ctrl+Alt) was pending or holding when user pressed M for Ctrl+Alt+M,
-    // abort the pending/holding dictation start cleanly so only mode-switch runs.
+  // If a modifier-only chord (like Ctrl+Alt) was pending or holding when the user pressed the
+  // extra key of Ctrl+Alt+M or Ctrl+Alt+P, abort the pending/holding dictation start cleanly.
+  private abortChordStart(): void {
     const hadPending = this.clearPendingModifierStart();
     const state = this.stateMachine.getState();
     this.stateMachine.suppressCurrentChord();
     if (!hadPending && state === 'holding') {
       this.emit('action', { type: 'cancel' } satisfies HotkeyAction);
     }
+  }
 
+  private handleModeSwitchTrigger(): void {
+    if (this.capturing) return;
+    this.abortChordStart();
     this.emit('toggle-mode');
   }
 
@@ -228,17 +261,20 @@ export class HotkeyManager extends EventEmitter {
     this.modeSwitchHotkeyRegistered = false;
     this.hotkeyWarning = undefined;
     this.useGlobalDictationShortcut = false;
+    this.gates.clear();
 
     // 1. Register Mode Quick-Switch Hotkey
-    if (
-      this.currentSettings.modeSwitchHotkey &&
-      isElectronGlobalShortcutCompatible(this.currentSettings.modeSwitchHotkey, process.platform)
-    ) {
+    const modeSwitchHotkey = this.currentSettings.modeSwitchHotkey;
+    const modeSwitchAccelerator = modeSwitchHotkey
+      ? toElectronAccelerator(modeSwitchHotkey, process.platform)
+      : null;
+    if (modeSwitchAccelerator) {
+      const gate = this.createGate('mode', modeSwitchHotkey);
       try {
-        this.modeSwitchHotkeyRegistered = globalShortcut.register(
-          this.currentSettings.modeSwitchHotkey,
-          () => this.handleModeSwitchTrigger(),
-        );
+        this.modeSwitchHotkeyRegistered = globalShortcut.register(modeSwitchAccelerator, () => {
+          if (!gate.press(Date.now())) return;
+          this.handleModeSwitchTrigger();
+        });
       } catch {
         this.modeSwitchHotkeyRegistered = false;
       }
@@ -248,14 +284,19 @@ export class HotkeyManager extends EventEmitter {
     for (const action of QUICK_KEYS) {
       const accelerator = this.currentSettings[action];
       if (!accelerator) continue;
-      let pressedAt = 0;
+      const electronAccelerator = toElectronAccelerator(accelerator, process.platform);
+      const gate = this.createGate(action, accelerator);
       try {
         if (
-          globalShortcut.register(accelerator, () => {
-            const previous = pressedAt;
-            pressedAt = Date.now();
-            if (this.capturing || this.busy || pressedAt - previous < 500) return;
-            this.clearPendingModifierStart();
+          electronAccelerator &&
+          globalShortcut.register(electronAccelerator, () => {
+            if (!gate.press(Date.now())) return;
+            if (this.capturing || this.busy) return;
+            if (extendsModifierChord(accelerator, this.currentSettings.hotkey, process.platform)) {
+              this.abortChordStart();
+            } else {
+              this.clearPendingModifierStart();
+            }
             this.emit('quick', action);
           })
         )
@@ -291,9 +332,12 @@ export class HotkeyManager extends EventEmitter {
     // Standard modifier + key shortcut:
     // Use Electron globalShortcut when triggerMode is 'toggle' OR when uIOhook is unavailable
     const preferGlobal = this.currentSettings.triggerMode === 'toggle' || !this.uiohookActive;
-    if (preferGlobal && isElectronGlobalShortcutCompatible(hotkey, process.platform)) {
+    const electronHotkey = toElectronAccelerator(hotkey, process.platform);
+    if (preferGlobal && electronHotkey) {
+      const gate = this.createGate('dictation', hotkey);
       try {
-        const ok = globalShortcut.register(hotkey, () => {
+        const ok = globalShortcut.register(electronHotkey, () => {
+          if (!gate.press(Date.now())) return;
           if (this.capturing || this.busy) return;
           if (this.stateMachine.getState() === 'idle') {
             this.stateMachine.setExternalLocked(true);
@@ -379,7 +423,15 @@ export class HotkeyManager extends EventEmitter {
     this.emit('action', action);
   }
 
+  private handlePointer(): void {
+    if (this.capturing || this.useGlobalDictationShortcut) return;
+    const action = this.stateMachine.handlePointerActivity();
+    if (action) this.dispatchStateMachineAction(action);
+  }
+
   private handleUiohookKeyDown(e: UiohookKeyEvent): void {
+    const now = Date.now();
+    const repeat = !this.gateFor(e.keycode).press(now);
     const mod = getModifierForKeycode(e.keycode);
     if (mod === 'alt') this.altPhysicallyDown = true;
     else if (mod === 'shift') this.shiftPhysicallyDown = true;
@@ -397,7 +449,7 @@ export class HotkeyManager extends EventEmitter {
 
     // Fallback uIOhook mode-switch if globalShortcut couldn't grab modeSwitchHotkey
     if (this.matchesModeSwitchInUiohook(e)) {
-      this.handleModeSwitchTrigger();
+      if (!repeat) this.handleModeSwitchTrigger();
       return;
     }
 
@@ -420,7 +472,8 @@ export class HotkeyManager extends EventEmitter {
       altKey: e.altKey,
       shiftKey: e.shiftKey,
       metaKey: e.metaKey,
-      timestampMs: Date.now(),
+      timestampMs: now,
+      repeat,
     });
 
     if (action) {
@@ -429,6 +482,11 @@ export class HotkeyManager extends EventEmitter {
   }
 
   private handleUiohookKeyUp(e: UiohookKeyEvent): void {
+    this.keyGates.get(e.keycode)?.release();
+    for (const { keyCode, gate } of this.gates.values()) {
+      if (keyCode === e.keycode) gate.release();
+    }
+
     const mod = getModifierForKeycode(e.keycode);
     if (mod === 'alt') this.altPhysicallyDown = false;
     else if (mod === 'shift') this.shiftPhysicallyDown = false;
