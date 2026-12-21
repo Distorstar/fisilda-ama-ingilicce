@@ -17,7 +17,8 @@
     "prepare-bundle": "node scripts/generate-icons.mjs && node scripts/fetch-bundled-model.mjs",
     "package:win": "npm run prepare-bundle && npm run build && electron-builder --win --x64 --publish never",
     "package:mac": "npm run prepare-bundle && npm run build && electron-builder --mac --publish never",
-    "package:linux": "npm run prepare-bundle && npm run build && APPIMAGE_EXTRACT_AND_RUN=1 electron-builder --linux --publish never"
+    "package:linux": "npm run prepare-bundle && npm run build && APPIMAGE_EXTRACT_AND_RUN=1 electron-builder --linux --publish never",
+    "offline-check": "node scripts/ensure-electron.mjs && node scripts/offline-check.mjs"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
