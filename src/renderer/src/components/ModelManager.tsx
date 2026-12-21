@@ -144,6 +144,11 @@ export function ModelManager({
                 <progress value={pct} max={100} />
                 <p>{`${mb(own.loaded ?? 0)} / ${mb(own.total)} MB · ` + t('%' + pct, pct + '%')}</p>
               </>
+            ) : own?.loaded ? (
+              <>
+                <progress />
+                <p>{t(`${mb(own.loaded)} MB indirildi`, `${mb(own.loaded)} MB downloaded`)}</p>
+              </>
             ) : (
               <>
                 <progress />

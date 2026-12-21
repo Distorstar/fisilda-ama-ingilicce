@@ -148,6 +148,13 @@ async function loadTranslator(root: string, report?: ProgressCallback) {
   }
 }
 
+function clip(text: string, max = 400) {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return (space >= max - 40 ? cut.slice(0, space).trimEnd() : cut) + '…';
+}
+
 let queue: Promise<void> = Promise.resolve();
 
 function enqueue<T>(task: () => Promise<T>): Promise<T> {
@@ -472,9 +479,12 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         );
         return isKnownWhisperSilenceHallucination(raw, msg.lowEnergy) ? '' : raw;
       };
-      let rawWhisperText = [fromAudio ? msg.prefix : '', await recognize(useSource)]
-        .filter(Boolean)
-        .join(' ');
+      // Direct decoding cannot reuse a Turkish prefix: the caller decodes the whole take again.
+      const reusable = !(fromAudio && msg.prefix && msg.translation === 'source');
+      let rawWhisperText =
+        useSource || reusable
+          ? [fromAudio ? msg.prefix : '', await recognize(useSource)].filter(Boolean).join(' ')
+          : '';
       let draft = rawWhisperText;
       if (draft && useSource && msg.translationCacheDir) {
         const source = vocabulary(
@@ -506,8 +516,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
               if (notes.length < 6)
                 notes.push({
                   reason: note.reason,
-                  source: note.source.slice(0, 400),
-                  output: note.output.slice(0, 400),
+                  source: clip(note.source),
+                  output: clip(note.output),
                 });
             },
           );
@@ -516,7 +526,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           if (!fromAudio) throw error;
           // A missing or damaged optional model must never paste Turkish into an English prompt.
           info.directFallback = true;
-          rawWhisperText = draft = await recognize(false);
+          delete info.needsReview;
+          rawWhisperText = draft = reusable ? await recognize(false) : '';
         }
       }
       // The Turkish source already applied the spoken commands and corrections.

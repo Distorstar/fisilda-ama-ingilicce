@@ -388,15 +388,27 @@ describe('worker review notes', () => {
   });
 
   it('keeps at most six bounded notes', async () => {
-    const reply = await cleanup(
-      'Üç örnek ver. '.repeat(8).trim(),
-      () => 'Give me five examples. ' + 'Add more detail. '.repeat(40),
-    );
+    const long = 'Give me five examples. ' + 'Add more detail. '.repeat(40);
+    const reply = await cleanup('Üç örnek ver. '.repeat(8).trim(), () => long);
     const { needsReview, review } = reply.result as TranslationInfo;
     expect(needsReview).toBe(true);
     expect(review).toHaveLength(6);
-    expect(review?.every((note) => note.output.length === 400)).toBe(true);
+    for (const { output } of review ?? []) {
+      expect(output.length).toBeLessThanOrEqual(400);
+      expect(output.length).toBeGreaterThan(360);
+      expect(output.endsWith('…')).toBe(true);
+      expect(long.startsWith(output.slice(0, -1))).toBe(true);
+      expect(long[output.length - 1]).toBe(' ');
+    }
     expect(review?.every((note) => note.source === 'Üç örnek ver.')).toBe(true);
+  });
+
+  it('marks a note cut inside a long word', async () => {
+    const long = 'Give me five examples: ' + 'x'.repeat(500);
+    const reply = await cleanup('Üç örnek ver.', () => long);
+    const [note] = (reply.result as TranslationInfo).review ?? [];
+    expect(note.output).toHaveLength(400);
+    expect(note.output).toBe('Give me five examples: ' + 'x'.repeat(376) + '…');
   });
 
   it('adds one name note when the translation drops a product name', async () => {
@@ -407,7 +419,7 @@ describe('worker review notes', () => {
     });
   });
 
-  it('drops the notes of a translation it had to abandon', async () => {
+  it('drops the notes and the review flag of a translation it had to abandon', async () => {
     pipeline.mockImplementation(async (task: string) =>
       task === 'translation'
         ? translator((input) => (input === 'Üç örnek ver.' ? 'Give me five examples.' : ''))
@@ -429,6 +441,35 @@ describe('worker review notes', () => {
       result: { directFallback: true, finalText: 'Give me three examples. Review the code.' },
     });
     expect(reply.result).not.toHaveProperty('review');
+    expect(reply.result).not.toHaveProperty('needsReview');
+  });
+
+  it.each([
+    ['the translation fails', { translationCacheDir: state.tmp }],
+    ['the translation model is missing', {}],
+  ])('leaves a take with a Turkish prefix to the caller when %s', async (_, options) => {
+    const tasks: string[] = [];
+    pipeline.mockImplementation(async (task: string) =>
+      task === 'translation'
+        ? translator(() => '')
+        : asr((_, decoding) => {
+            const { task } = decoding as { task: string };
+            tasks.push(task);
+            return { text: task === 'translate' ? 'Run the tests.' : 'Testleri çalıştır.' };
+          }),
+    );
+    const reply = await request({
+      ...audio,
+      ...options,
+      mode: 'tr-to-en',
+      translation: 'source',
+      prefix: 'Önce kodu incele.',
+    });
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { directFallback: true, empty: true, finalText: '', rawWhisperText: '' },
+    });
+    expect(tasks).not.toContain('translate');
   });
 
   it('strips a phantom closing line but still empties a phantom-only take', async () => {

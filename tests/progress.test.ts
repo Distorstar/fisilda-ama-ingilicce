@@ -148,6 +148,63 @@ describe('progressReporter', () => {
     for (const event of sent) expect(event.progress).toBe(0);
   });
 
+  // Mirrors the library: progress_total lists only the files it is tracking.
+  function download(prefilled: boolean) {
+    const sizes = {
+      'config.json': 251,
+      'tokenizer.json': 2_000_000,
+      'onnx/model.onnx': 300_000_000,
+    };
+    const tracked: Record<string, { loaded: number; total: number }> = {};
+    if (prefilled)
+      for (const [file, total] of Object.entries(sizes)) tracked[file] = { loaded: 0, total };
+    const events: Record<string, unknown>[] = [];
+    for (const [file, total] of Object.entries(sizes)) {
+      events.push({ status: 'initiate', file }, { status: 'download', file });
+      const step = Math.max(total / 100, 251);
+      for (let loaded = step; loaded <= total; loaded += step) {
+        tracked[file] = { loaded, total };
+        const all = Object.values(tracked);
+        events.push(
+          {
+            status: 'progress_total',
+            progress: 0,
+            loaded: all.reduce((n, f) => n + f.loaded, 0),
+            total: all.reduce((n, f) => n + f.total, 0),
+            files: structuredClone(tracked),
+          },
+          { status: 'progress', file, progress: (loaded / total) * 100, loaded, total },
+        );
+      }
+      events.push({ status: 'done', file });
+    }
+    return events;
+  }
+
+  it('shows the downloaded size, not 100%, while the total is still unknown', () => {
+    const { sent, report, tick } = harness();
+    for (const event of download(false)) {
+      report(event);
+      tick(50);
+    }
+    expect(sent.length).toBeGreaterThan(50);
+    expect(sent.every((e) => e.progress === undefined && e.total === undefined)).toBe(true);
+    const loaded = sent.map((e) => e.loaded ?? 0);
+    for (let i = 1; i < loaded.length; i++) expect(loaded[i]).toBeGreaterThanOrEqual(loaded[i - 1]);
+    expect(loaded.at(-1)).toBeGreaterThan(300_000_000);
+  });
+
+  it('shows a percentage of the total when the sizes are known up front', () => {
+    const { sent, report, tick } = harness();
+    for (const event of download(true)) {
+      report(event);
+      tick(50);
+    }
+    expect(sent.every((e) => e.total === 302_000_251)).toBe(true);
+    expect(sent.filter((e) => (e.progress ?? 0) >= 100)).toHaveLength(1);
+    expect(sent.at(-1)).toMatchObject({ progress: 100, loaded: 302_000_251 });
+  });
+
   it('does not forward initiate, download, done or ready', () => {
     const { sent, report, tick } = harness();
     for (const status of ['initiate', 'download', 'done', 'ready']) {
