@@ -2,6 +2,7 @@ import { EditorOptions, OutputOptions } from './OutputOptions';
 import { Icon, useText } from './Ui';
 import React, { useEffect, useRef, useState } from 'react';
 import { acceleratorsConflict, formatAcceleratorForDisplay } from '../../../shared/hotkeys';
+import { termKey } from '../../../shared/text';
 import {
   QUICK_KEYS,
   type QuickKey,
@@ -404,7 +405,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     !!heard.trim() &&
     !!written.trim() &&
     settings.terms.length < 100 &&
-    !settings.terms.some((term) => term.heard.toLowerCase() === heard.trim().toLowerCase());
+    !settings.terms.some((term) => termKey(term.heard) === termKey(heard.trim()));
   return (
     <>
       <header>

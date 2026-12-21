@@ -20,6 +20,15 @@ describe('Dictated editing', () => {
     ['Use "start over" in a sentence.', 'Use "start over" in a sentence.'],
     ['Bu proje için baştan başla.', 'Bu proje için baştan başla.'],
     ['Yeni paragraf komutunu açıkla.', 'Yeni paragraf komutunu açıkla.'],
+    ['If it fails, start over.', 'If it fails, start over.'],
+    ['Önce planı yaz. Hata olursa, baştan başla.', 'Önce planı yaz. Hata olursa, baştan başla.'],
+    ['Metni düzelt, son cümleyi sil.', 'Metni düzelt, son cümleyi sil.'],
+    ['Add a new paragraph about pricing.', 'Add a new paragraph about pricing.'],
+    ['Bu metne yeni paragraf ekle.', 'Bu metne yeni paragraf ekle.'],
+    ['Yeni paragraf ekle.', 'Yeni paragraf ekle.'],
+    ['Plan yap. Kodu sil. Önceki cümleyi sil.', 'Plan yap.'],
+    ['One. Two. Remove the last sentence.', 'One.'],
+    ['Merhaba, yeni paragraf, nasılsın', 'Merhaba\n\nnasılsın'],
   ])('%s', (a, b) => expect(spokenEdits(a)).toBe(b));
   it('retains paragraph boundaries through cleanup and translation', async () => {
     const input = 'Kodu incele. Yeni paragraf. Özetle.';
@@ -49,6 +58,18 @@ describe('Dictated editing', () => {
       ]),
     ).toBe('brommerx');
     expect(lostNames("Supabase'de test et.", 'Test it in Superbase.')).toBe(true);
+  });
+  it('keeps Turkish case suffixes on recognized names', () => {
+    expect(vocabulary('typescripti öğren')).toBe("TypeScript'i öğren");
+    expect(vocabulary('supabasede test et')).toBe("Supabase'de test et");
+    expect(vocabulary('hello a} world', [{ heard: 'a}', written: 'b' }], false)).toBe(
+      'hello b world',
+    );
+  });
+  it('protects English acronyms but lets Turkish ones be translated', () => {
+    expect(lostNames('ABD pazarını araştır.', 'Research the US market.')).toBe(false);
+    expect(lostNames('API anahtarını gizle.', 'Hide the key.')).toBe(true);
+    expect(lostNames('ÇOK önemli.', 'Very important.')).toBe(false);
   });
   it('leaves short prompts alone and separates constraints in longer prompts', () => {
     expect(structurePrompt('Fix it.', false)).toBe('Fix it.');

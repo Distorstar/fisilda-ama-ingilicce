@@ -36,6 +36,8 @@ function near(a: string, b: string) {
   return a.slice(i + Number(a.length >= b.length)) === b.slice(i + Number(a.length <= b.length));
 }
 
+const caseSuffix = /^(?:[ıiuü]|y[ıiuü]|[ae]|y[ae]|[dt][ae]n?|n?[ıiuü]n|y?l[ae]|l[ae]r)$/;
+
 export const literalPattern =
   /`[^`]+`|https?:\/\/[^\s]+|[\w.+-]+@[\w.-]+\.\w+|--[\w-]+(?:=\S+)?|(?:[\w.-]+\/)+[\w.-]+|\b[\w-]+\.(?:ts|tsx|js|py|json|md|css|html|rs|jsx)\b|\b\w+_\w+\b/gu;
 
@@ -55,6 +57,19 @@ export function vocabulary(text: string, terms: Term[] = [], technical = true) {
     ? corrected.replace(/(?<![\p{L}\p{N}_])\p{L}{7,40}(?![\p{L}\p{N}_])/gu, (word) => {
         const key = fold(word);
         if (dict.some((t) => t.written === word)) return word;
+        const stems = new Set<string>();
+        let suffix = '';
+        for (const c of candidates) {
+          if (!key.startsWith(c.word)) continue;
+          const rest = word.slice(c.word.length).toLocaleLowerCase('tr');
+          if (!caseSuffix.test(rest)) continue;
+          stems.add(c.value);
+          suffix = rest;
+        }
+        if (stems.size === 1) {
+          const [written] = stems;
+          return written + (/[\p{Lu}\d.]/u.test(written) ? "'" : '') + suffix;
+        }
         const matches = new Set(candidates.filter((t) => near(key, t.word)).map((t) => t.value));
         return matches.size === 1 ? [...matches][0] : word;
       })
@@ -62,12 +77,15 @@ export function vocabulary(text: string, terms: Term[] = [], technical = true) {
   return normalized.replace(/\uE002(\d+)\uE003/gu, (_, i) => literals[Number(i)]);
 }
 
+const turkishAcronyms = new Set(['ABD', 'AB', 'KDV', 'BM', 'TC', 'TL', 'TBMM', 'YZ', 'SGK']);
 function protectedNames(source: string, terms: Term[]) {
   const namesInSource = [
     ...Object.keys(names),
     ...terms.map((t) => t.written),
     ...(source.match(literalPattern) ?? []),
-    ...(source.match(/\b[A-Z]{2,12}\b/g) ?? []),
+    ...(source.match(/(?<![\p{L}\p{N}_])[A-Z]{2,12}(?![\p{L}\p{N}_])/gu) ?? []).filter(
+      (name) => !turkishAcronyms.has(name),
+    ),
   ];
   return [...new Set(namesInSource)].filter((name) => name && source.includes(name));
 }
@@ -114,7 +132,7 @@ export async function protectTranslation(
 
 const sentences = new Intl.Segmenter('tr', { granularity: 'sentence' });
 const commands =
-  /(?:^|[.!?,;]\s*|\s+)(son cümleyi sil|baştan başla|yeni paragraf|delete (?:the )?(?:last|previous) sentence|start (?:over|again)|new paragraph)(?=$|[,.!?:;]|\s)/giu;
+  /(?:^|[.!?,;]\s*|\s+)(son cümleyi sil|önceki cümleyi sil|baştan başla|yeni paragraf|(?:delete|remove|erase) (?:the )?(?:last|previous) sentence|start (?:over|again)|new paragraph)(?=$|[,.!?:;]|\s)/giu;
 
 // Commands only modify this recording. A quoted example or a command used
 // as part of a sentence must not erase earlier dictation.
@@ -133,19 +151,9 @@ export function spokenEdits(text: string) {
     const after = match.index! + match[0].length;
     const paragraph = command === 'yeni paragraf' || command === 'new paragraph';
     const before = match[0].slice(0, -command.length);
-    if (
-      !paragraph &&
-      ((match.index !== 0 && !before.trim()) ||
-        (after < masked.length && !/[.!?,;:]/u.test(masked[after])))
-    )
-      continue;
-    if (
-      paragraph &&
-      /\s+(?:komut|ifade|kelime|düğme|command|button|phrase)/iu.test(
-        masked.slice(after, after + 14),
-      )
-    )
-      continue;
+    const starts = match.index === 0 || (paragraph ? /[.!?,;]/u : /[.!?]/u).test(before);
+    const ends = after >= masked.length || /[.!?,;:]/u.test(masked[after]);
+    if (!starts || !ends) continue;
     result += masked.slice(at, match.index) + before;
     result = result.trimEnd().replace(/[,;:]$/, '');
     if (paragraph) result += '\n\n';
