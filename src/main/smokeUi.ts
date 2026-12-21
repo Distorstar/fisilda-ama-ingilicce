@@ -143,7 +143,7 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
       const id = crypto.randomUUID();
       window.__profileId = s.profileId;
       await window.sozyaz.updateSettings({
-        profiles: [...s.profiles, { id, name: 'Sözyaz sınama', program: '', skipHistory: false, tone: 'natural', selfCorrections: s.selfCorrections, translation: s.translation, mode: s.mode, sameLanguageSource: s.sameLanguageSource, cleanupTier: 'rules-only', autoPaste: s.autoPaste, instructions: '', structure: false, pasteMethod: s.pasteMethod, restoreDelay: s.restoreDelay }],
+        profiles: [...s.profiles, { id, name: 'Sözyaz sınama', program: '', skipHistory: false, tone: 'natural', selfCorrections: s.selfCorrections, translation: s.translation, mode: s.mode, sameLanguageSource: s.sameLanguageSource, cleanupTier: 'rules-only', autoPaste: s.autoPaste, instructions: '', structure: false, pasteMethod: s.pasteMethod, restoreDelay: s.restoreDelay, promptPrefix: s.promptPrefix, promptSuffix: s.promptSuffix }],
         profileId: id,
       });
       return id;
