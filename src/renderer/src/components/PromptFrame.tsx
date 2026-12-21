@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef } from 'react';
 import { ANSWER_IN_TURKISH, withLine } from '../../../shared/frame';
 import type { ProfileSettings } from '../../../shared/types';
 import { useText } from './Ui';
-import '../styles/frame.css';
 
 type Frame = Pick<ProfileSettings, 'promptPrefix' | 'promptSuffix'>;
 
@@ -104,8 +103,8 @@ export function PromptFrame({
       </div>
       <p>
         {t(
-          'Yalnızca kısayolla başlatılan dikte başka bir uygulamaya yapıştırılırken veya panoya kopyalanırken eklenir. Stüdyo taslağına ve geçmişe eklenmez. Ham dikte kısayolunda kullanılmaz.',
-          'Added only when a shortcut dictation is pasted into another app or copied to the clipboard. Not added to the Studio draft or to history. Skipped by the raw dictation shortcut.',
+          'Yalnızca kısayolla başlatılan dikte başka bir uygulamaya yapıştırılırken veya panoya kopyalanırken eklenir. Karalamaya ve geçmişe eklenmez. Ham dikte kısayolunda kullanılmaz.',
+          'Added only when a shortcut dictation is pasted into another app or copied to the clipboard. Not added to Scratchpad or to history. Skipped by the raw dictation shortcut.',
         )}
       </p>
     </>

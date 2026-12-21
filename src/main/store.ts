@@ -1,4 +1,5 @@
 import { readSettings, validHistory } from './validation';
+import { addUsage, NO_USAGE, readUsage, wordCount, type UsageStats } from '../shared/stats';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_SETTINGS, type AppSettings, type HistoryEntry } from '../shared/types';
@@ -31,7 +32,9 @@ export class AppStore {
   private readonly recoveryPath: string;
   private readonly historyPath: string;
   private settings: AppSettings = { ...DEFAULT_SETTINGS };
+  private readonly statsPath: string;
   private history: HistoryEntry[] = [];
+  private stats: UsageStats = NO_USAGE;
   private loaded = false;
   private writeQueue: Promise<void> = Promise.resolve();
   private writeSeq = 0;
@@ -43,6 +46,7 @@ export class AppStore {
     this.corruptPath = path.join(userDataDir, 'settings.json.corrupt');
     this.recoveryPath = path.join(userDataDir, 'settings.json.recovering');
     this.historyPath = path.join(userDataDir, 'history.json');
+    this.statsPath = path.join(userDataDir, 'stats.json');
   }
 
   public get issue(): SettingsIssue | undefined {
@@ -160,6 +164,24 @@ export class AppStore {
       this.history = [];
     }
 
+    try {
+      this.stats = readUsage(JSON.parse(await fs.readFile(this.statsPath, 'utf-8')));
+    } catch {
+      // Before 0.7 only the history existed; start from what it still holds.
+      this.stats = [...this.history]
+        .reverse()
+        .reduce(
+          (stats, entry) =>
+            addUsage(
+              stats,
+              wordCount(entry.finalText),
+              entry.audioDurationMs,
+              new Date(entry.createdAt),
+            ),
+          NO_USAGE,
+        );
+    }
+
     this.loaded = true;
   }
 
@@ -226,6 +248,19 @@ export class AppStore {
   public async resetSettings(): Promise<AppSettings> {
     await this.load();
     return this.enqueue(() => this.persistSettings({ ...DEFAULT_SETTINGS }, true));
+  }
+
+  public getStats(): UsageStats {
+    return this.stats;
+  }
+
+  public async addUsage(words: number, ms: number): Promise<UsageStats> {
+    await this.load();
+    return this.enqueue(async () => {
+      const next = addUsage(this.stats, words, ms, new Date());
+      await this.atomicWrite(this.statsPath, next);
+      return (this.stats = next);
+    });
   }
 
   public getHistory(): HistoryEntry[] {

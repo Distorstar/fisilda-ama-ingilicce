@@ -4,6 +4,7 @@ import { acceleratorsConflict, parseAccelerator } from '../shared/hotkeys';
 import { MODEL_SPECS } from '../shared/models';
 import {
   DEFAULT_SETTINGS,
+  MAX_ENTRIES,
   QUICK_KEYS,
   type AppProfile,
   type AppSettings,
@@ -84,6 +85,9 @@ export function validSnippet(s: unknown): s is Snippet {
 }
 
 const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
+  theme: (v) => v === 'system' || v === 'light' || v === 'dark',
+  bar: bool,
+  pressEnter: bool,
   acceleration: (v) => v === 'auto' || v === 'cpu',
   idleMinutes: (v) => typeof v === 'number' && [0, 1, 5, 15, 30].includes(v),
   voiceDetection: bool,
@@ -111,11 +115,11 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   paragraph: bool,
   terms: (v) =>
     Array.isArray(v) &&
-    v.length <= 100 &&
+    v.length <= MAX_ENTRIES &&
     v.every((term) => validTerm(term) && Object.keys(term).length === 2),
   snippets: (v) =>
     Array.isArray(v) &&
-    v.length <= 100 &&
+    v.length <= MAX_ENTRIES &&
     v.every((snippet) => validSnippet(snippet) && Object.keys(snippet).length === 2),
   mode: (v) => v === 'tr-to-en' || v === 'same-language',
   sameLanguageSource: (v) => v === 'turkish' || v === 'english' || v === 'auto',
@@ -129,6 +133,7 @@ const validators: Record<keyof AppSettings, (value: unknown) => boolean> = {
   translateHotkey: (v) => v === '' || shortcut(v, false),
   promptHotkey: (v) => v === '' || shortcut(v, false),
   recoverHotkey: (v) => v === '' || shortcut(v, false),
+  commandHotkey: (v) => v === '' || shortcut(v, false),
   pasteMethod: (v) => v === 'default' || v === 'shift-v' || v === 'insert',
   restoreDelay: (v) => typeof v === 'number' && [150, 350, 700, 1200, 2000].includes(v),
   launchAtLogin: bool,
@@ -171,7 +176,8 @@ function storedProfiles(raw: unknown[], repair: () => void): AppProfile[] {
 function storedTerms(raw: unknown[], repair: () => void): Term[] {
   const kept: Term[] = [];
   for (const t of raw) {
-    if (validTerm(t) && kept.length < 100) kept.push({ heard: t.heard, written: t.written });
+    if (validTerm(t) && kept.length < MAX_ENTRIES)
+      kept.push({ heard: t.heard, written: t.written });
     else repair();
   }
   return kept;
@@ -180,7 +186,8 @@ function storedTerms(raw: unknown[], repair: () => void): Term[] {
 function storedSnippets(raw: unknown[], repair: () => void): Snippet[] {
   const kept: Snippet[] = [];
   for (const s of raw) {
-    if (validSnippet(s) && kept.length < 100) kept.push({ trigger: s.trigger, text: s.text });
+    if (validSnippet(s) && kept.length < MAX_ENTRIES)
+      kept.push({ trigger: s.trigger, text: s.text });
     else repair();
   }
   return kept;

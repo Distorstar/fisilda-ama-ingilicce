@@ -12,6 +12,10 @@ files:
 extraResources:
   - from: "docs/SILERO-LICENSE.txt"
     to: "SILERO-LICENSE.txt"
+  - from: "docs/FIGTREE-LICENSE.txt"
+    to: "FIGTREE-LICENSE.txt"
+  - from: "docs/EB-GARAMOND-LICENSE.txt"
+    to: "EB-GARAMOND-LICENSE.txt"
   - from: "node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx"
     to: "silero_vad_v5.onnx"
   - from: "bundled-models"

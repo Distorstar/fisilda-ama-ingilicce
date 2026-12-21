@@ -374,6 +374,11 @@ export function technicalTerms(text: string, turkish: boolean): string {
       .replace(/(use\p{Lu}\w+) huk(?:uk)?u?['’]?(\p{L}*)/gu, (_, hook: string, ending: string) =>
         ending ? `${hook} hook'${ending.replace(/^n/u, 'un')}` : `${hook} hook`,
       )
+      // A status code "döner" when a server returns it; a translator would make it spin.
+      .replace(
+        /(?<=(?<!\p{N})[1-5]\d\d (?:hatası )?)dön(?=üyor|dü|ecek|er(?!\p{L})|erse|mesin|sün|üyorsa)/gu,
+        'veri',
+      )
       // "Cloud'a şunu sor" asks an assistant, not a data centre.
       .replace(
         /(?<!\p{L})Cloud(?=['’](?:a|dan|un)(?!\p{L})[^.!?]*(?:prompt|sor|söyle|iste))/gu,

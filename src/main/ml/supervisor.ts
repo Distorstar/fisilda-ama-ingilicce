@@ -133,6 +133,11 @@ export class Supervisor {
     if (this.requests.size) this.stop();
   }
 
+  /** Gives the memory back once nothing is running. */
+  release() {
+    if (!this.requests.size) this.stop();
+  }
+
   async call<T>(payload: Record<string, unknown>, retry = true): Promise<T> {
     if (this.closed) throw new Error('Service closed');
     const child = this.open();

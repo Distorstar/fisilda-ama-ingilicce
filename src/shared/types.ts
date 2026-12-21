@@ -1,3 +1,5 @@
+import type { UsageStats } from './stats';
+
 export type DictationMode = 'tr-to-en' | 'same-language';
 
 export type SpokenLanguage = 'turkish' | 'english' | 'auto';
@@ -21,12 +23,19 @@ export const TRANSLATOR = 'konstbet/Hy-MT3-1.8B-ONNX';
 export const OLD_TRANSLATOR = 'Xenova/opus-mt-tr-en';
 export type TranslatorId = typeof TRANSLATOR | typeof OLD_TRANSLATOR;
 export type ModelId = WhisperModelId | CleanupLlmModelId | TranslatorId;
-/** The pair behind the accuracy upgrade: Turkish speech to text, then text to English. */
 export const ACCURATE_WHISPER = 'onnx-community/whisper-large-v3-turbo';
 
 export type ModelKind = 'whisper' | 'llm' | 'translation';
 
-export type AppTabId = 'dictate' | 'history' | 'models' | 'settings' | 'profiles';
+/** 'history' is the home page, 'dictate' the scratchpad and 'profiles' the style page. */
+export type AppTabId =
+  | 'history'
+  | 'dictionary'
+  | 'snippets'
+  | 'profiles'
+  | 'dictate'
+  | 'models'
+  | 'settings';
 
 export type UiLanguage = 'tr' | 'en';
 export interface Term {
@@ -34,6 +43,8 @@ export interface Term {
   written: string;
 }
 
+/** Room in the dictionary, and in the snippets. */
+export const MAX_ENTRIES = 300;
 /** Say the trigger, get the text. */
 export interface Snippet {
   trigger: string;
@@ -74,9 +85,15 @@ export const QUICK_KEYS = [
   'translateHotkey',
   'promptHotkey',
   'recoverHotkey',
+  'commandHotkey',
 ] as const;
 export type QuickKey = (typeof QUICK_KEYS)[number];
 export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
+  theme: 'system' | 'light' | 'dark';
+  /** Keep a small bar on screen between dictations. */
+  bar: boolean;
+  /** A take that ends with "press enter" also sends the message. */
+  pressEnter: boolean;
   pasteMethod: 'default' | 'shift-v' | 'insert';
   restoreDelay: number;
   launchAtLogin: boolean;
@@ -117,6 +134,9 @@ export interface AppSettings extends WritingStyle, Record<QuickKey, string> {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   uiLanguage: 'tr',
+  theme: 'system',
+  bar: true,
+  pressEnter: false,
   acceleration: 'auto',
   idleMinutes: 5,
   voiceDetection: true,
@@ -138,6 +158,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   translateHotkey: '',
   promptHotkey: '',
   recoverHotkey: '',
+  commandHotkey: '',
   profiles: [],
   profileId: 'auto',
   tone: 'natural',
@@ -326,11 +347,13 @@ export interface SozyazApi {
   getHistory: () => Promise<HistoryEntry[]>;
   deleteHistoryItem: (id: string) => Promise<HistoryEntry[]>;
   clearHistory: () => Promise<HistoryEntry[]>;
+  getStats: () => Promise<UsageStats>;
   getCapabilities: () => Promise<SystemCapabilities>;
   requestPermissions: (kind: 'microphone' | 'accessibility') => Promise<SystemCapabilities>;
   setHotkeyCaptureMode: (capturing: boolean) => Promise<void>;
   copyToClipboard: (text: string) => Promise<void>;
   startStudioDictation: () => Promise<void>;
+  startFromBar: () => Promise<void>;
   stopStudioDictation: () => Promise<void>;
   stopDictation: () => Promise<void>;
   cancelDictation: () => Promise<void>;
@@ -371,5 +394,6 @@ export interface SozyazApi {
   onModelProgress: (listener: (event: DownloadProgressEvent) => void) => () => void;
   onDictationResult: (listener: (result: DictationCompletedEvent) => void) => () => void;
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) => () => void;
+  onStats: (listener: (stats: UsageStats) => void) => () => void;
   onNavigateTab: (listener: (tab: AppTabId) => void) => () => void;
 }

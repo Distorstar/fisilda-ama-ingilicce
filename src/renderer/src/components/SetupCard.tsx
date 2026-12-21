@@ -56,8 +56,8 @@ export function SetupCard({ issues, caps, settings, open, refresh }: Props) {
             'Accessibility access is granted. Restart Sözyaz to activate the global shortcut.',
           )
         : t(
-            'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
-            'Global shortcut unavailable. You can still dictate in Studio with the button.',
+            'Genel kısayol kullanılamıyor. Karalamada düğmeyle dikte edebilirsiniz.',
+            'Global shortcut unavailable. You can still dictate in Scratchpad with the button.',
           ),
       <button className="btn" onClick={() => open('settings', 'shortcuts')}>
         {t('Kısayolu değiştir', 'Change shortcut')}

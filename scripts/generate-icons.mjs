@@ -36,18 +36,24 @@ function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
+// The ö of the wordmark: a heavy white ring under two record-light dots.
+const INK = [27, 26, 23];
+const PAPER = [244, 242, 233];
+const RED = [229, 72, 77];
+const RING = { x: 256, y: 306, rx: 122, ry: 116, hole: 0.47 };
+const DOTS = [
+  { x: 199, y: 128, r: 37 },
+  { x: 313, y: 128, r: 37 },
+];
+
+function ellipse(x, y, { x: cx, y: cy, rx, ry }, scale = 1) {
+  const reach = Math.hypot((x - cx) / (rx * scale), (y - cy) / (ry * scale));
+  return clamp01(0.5 - (reach - 1) * Math.min(rx, ry) * scale);
+}
+
 async function main() {
   const raw = Buffer.alloc((SIZE * 4 + 1) * SIZE);
-  const cx = (SIZE - 1) / 2;
-  const cy = (SIZE - 1) / 2;
-
-  const bars = [
-    { x: 146, halfW: 16, halfH: 52, r: 16 },
-    { x: 201, halfW: 16, halfH: 96, r: 16 },
-    { x: 256, halfW: 18, halfH: 138, r: 18 },
-    { x: 311, halfW: 16, halfH: 96, r: 16 },
-    { x: 366, halfW: 16, halfH: 52, r: 16 },
-  ];
+  const center = (SIZE - 1) / 2;
 
   for (let y = 0; y < SIZE; y++) {
     const rowStart = y * (SIZE * 4 + 1);
@@ -55,49 +61,14 @@ async function main() {
 
     for (let x = 0; x < SIZE; x++) {
       const idx = rowStart + 1 + x * 4;
-      const bgDist = roundedRectSdf(x, y, cx, cy, 224, 224, 108);
-      const bgAlpha = clamp01(0.5 - bgDist);
-
-      if (bgAlpha <= 0) {
-        raw[idx] = 0;
-        raw[idx + 1] = 0;
-        raw[idx + 2] = 0;
-        raw[idx + 3] = 0;
-        continue;
-      }
-
-      // Subtle slate gradient & hairline top highlight
-      const gradT = y / SIZE;
-      let r = Math.round(27 - gradT * 10);
-      let g = Math.round(35 - gradT * 9);
-      let b = Math.round(42 - gradT * 8);
-
-      // Subtle inner ring accent
-      if (bgDist > -3.5 && bgDist <= 0) {
-        r = Math.min(255, r + 24);
-        g = Math.min(255, g + 23);
-        b = Math.min(255, b + 20);
-      }
-
-      let fgAlpha = 0;
-      for (const bar of bars) {
-        const d = roundedRectSdf(x, y, bar.x, cy, bar.halfW, bar.halfH, bar.r);
-        fgAlpha = Math.max(fgAlpha, clamp01(0.5 - d));
-      }
-
-      if (fgAlpha > 0) {
-        const barR = 130;
-        const barG = 234;
-        const barB = 208;
-        r = Math.round(r * (1 - fgAlpha) + barR * fgAlpha);
-        g = Math.round(g * (1 - fgAlpha) + barG * fgAlpha);
-        b = Math.round(b * (1 - fgAlpha) + barB * fgAlpha);
-      }
-
-      raw[idx] = r;
-      raw[idx + 1] = g;
-      raw[idx + 2] = b;
-      raw[idx + 3] = Math.round(bgAlpha * 255);
+      const alpha = clamp01(0.5 - roundedRectSdf(x, y, center, center, 224, 224, 100));
+      const ring = ellipse(x, y, RING) * (1 - ellipse(x, y, RING, RING.hole));
+      const dot = Math.max(...DOTS.map((d) => clamp01(0.5 - (Math.hypot(x - d.x, y - d.y) - d.r))));
+      for (let c = 0; c < 3; c++)
+        raw[idx + c] = Math.round(
+          INK[c] * (1 - ring) * (1 - dot) + PAPER[c] * ring * (1 - dot) + RED[c] * dot,
+        );
+      raw[idx + 3] = Math.round(alpha * 255);
     }
   }
 

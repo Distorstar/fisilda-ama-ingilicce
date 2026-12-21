@@ -31,7 +31,10 @@ export function rebaseDraft(draft: ProfileDraft, stored?: AppProfile): ProfileDr
   const changed = Object.entries(profile).filter(
     ([key, value]) => value !== base[key as keyof AppProfile],
   );
-  return { base: stored, profile: { ...stored, ...Object.fromEntries(changed) } };
+  return {
+    base: stored,
+    profile: { ...stored, ...Object.fromEntries(changed) },
+  };
 }
 
 function tones(t: ReturnType<typeof textFor>) {
@@ -54,7 +57,7 @@ export function TonePicker({
 }) {
   const t = useText();
   return (
-    <label>
+    <label className="pick">
       {t('Üslup', 'Tone')}
       <select
         id="tone"
@@ -83,7 +86,7 @@ export function ProfilePicker({
 }) {
   const t = useText();
   return (
-    <label>
+    <label className="pick">
       {t('Profil', 'Profile')}
       <select
         id="profile"
@@ -105,7 +108,10 @@ export function ProfilePicker({
 
 interface Props {
   settings: AppSettings;
+  /** The settings in effect, with a pinned profile applied. */
+  visible: AppSettings;
   update: Update;
+  editWriting: Update;
   editing: ProfileDraft | null;
   setEditing: Dispatch<SetStateAction<ProfileDraft | null>>;
   caps: SystemCapabilities;
@@ -133,7 +139,7 @@ function Editor({
   llmReady,
   caps,
   close,
-}: Omit<Props, 'editing' | 'setEditing'> & {
+}: Omit<Props, 'editing' | 'setEditing' | 'visible' | 'editWriting'> & {
   draft: AppProfile;
   change: (patch: Partial<AppProfile>) => void;
   close: () => void;
@@ -210,7 +216,11 @@ function Editor({
       onSubmit={(e) => {
         e.preventDefault();
         if (locked || invalid || conflict || !draft.name.trim()) return;
-        const profile = { ...draft, name: draft.name.trim(), program: draft.program.trim() };
+        const profile = {
+          ...draft,
+          name: draft.name.trim(),
+          program: draft.program.trim(),
+        };
         void save({
           profiles: exists
             ? settings.profiles.map((p) => (p.id === profile.id ? profile : p))
@@ -327,7 +337,9 @@ function Editor({
           <select
             value={draft.cleanupTier}
             onChange={(e) =>
-              change({ cleanupTier: e.target.value as ProfileSettings['cleanupTier'] })
+              change({
+                cleanupTier: e.target.value as ProfileSettings['cleanupTier'],
+              })
             }
           >
             <option value="off">{t('Kapalı', 'Off')}</option>
@@ -344,12 +356,14 @@ function Editor({
               id="translation"
               value={draft.translation}
               onChange={(e) =>
-                change({ translation: e.target.value as ProfileSettings['translation'] })
+                change({
+                  translation: e.target.value as ProfileSettings['translation'],
+                })
               }
             >
               <option value="direct">{t('Doğrudan · Whisper', 'Direct · Whisper')}</option>
               <option value="source" disabled={!translatorReady}>
-                {t('Önce Türkçe · OPUS-MT', 'Turkish first · OPUS-MT')}
+                {t('Önce Türkçe', 'Turkish first')}
               </option>
             </select>
           </label>
@@ -357,7 +371,8 @@ function Editor({
       </div>
       {!disabled && (
         <div className="tone-example">
-          <Icon name="dictate" /> {example}
+          <small>{t('Örnek çıktı', 'Sample output')}</small>
+          {example}
         </div>
       )}
       <label className="inline">
@@ -411,8 +426,8 @@ function Editor({
       {draft.mode === 'tr-to-en' && !translatorReady && (
         <p>
           {t(
-            'Önce Türkçeyi düzeltmek için Modeller bölümünden OPUS-MT indirin.',
-            'Download OPUS-MT in Models to edit Turkish before translation.',
+            'Daha doğru çeviri için Modeller bölümünden Hy-MT3 indirin.',
+            'Download Hy-MT3 in Models for more accurate translation.',
           )}
         </p>
       )}
@@ -426,7 +441,6 @@ function Editor({
               confirm ? void save(removeProfile(settings, draft.id)) : setConfirm(true)
             }
           >
-            <Icon name="trash" />
             {confirm ? t('Silmeyi onayla', 'Confirm deletion') : t('Sil', 'Delete')}
           </button>
         ) : (
@@ -449,8 +463,122 @@ function Editor({
   );
 }
 
+function StyleChoices({
+  settings,
+  update,
+  busy,
+  llmReady,
+}: {
+  settings: AppSettings;
+  update: Update;
+  busy: boolean;
+  llmReady: boolean;
+}) {
+  const t = useText();
+  const english = settings.mode === 'tr-to-en' || settings.sameLanguageSource === 'english';
+  const say = (tr: string, en: string) => (english ? en : tr);
+  const tone: [Tone, string, string, string][] = [
+    [
+      'natural',
+      t('Doğal', 'Natural'),
+      t('Söylediğiniz gibi', 'The way you said it'),
+      say('Şu formu incele ve hataları düzelt.', 'Could you review this form and fix it?'),
+    ],
+    [
+      'prompt',
+      t('AI istemi', 'AI prompt'),
+      t('Kısa ve doğrudan', 'Short and direct'),
+      say('Şu formu incele ve hataları düzelt.', 'Review this form and fix it.'),
+    ],
+    [
+      'formal',
+      t('Resmî', 'Professional'),
+      t('E-posta ve iş için', 'For email and work'),
+      say('Lütfen şu formu inceleyin ve hataları düzeltin.', 'Please review this form and fix it.'),
+    ],
+    [
+      'casual',
+      t('Samimi', 'Casual'),
+      t('Mesajlaşırken', 'For messages'),
+      say('Şu formu incele ve hataları düzelt.', 'Can you review this form and fix it?'),
+    ],
+  ];
+  const tiers: [AppSettings['cleanupTier'], string, string][] = [
+    ['off', t('Yok', 'None'), t('Duyduğunu olduğu gibi yazar.', 'Writes exactly what it hears.')],
+    [
+      'rules-only',
+      t('Hafif', 'Light'),
+      t(
+        'Dolgu sözlerini atar, son söylediğinizi kullanır, listeleri biçimlendirir.',
+        'Drops filler words, keeps your last correction and formats lists.',
+      ),
+    ],
+    [
+      'rules-and-llm',
+      t('Orta', 'Medium'),
+      llmReady
+        ? t(
+            `Ardından ${editorNames[settings.editor]} cümleleri toparlar.`,
+            `Then ${editorNames[settings.editor]} tidies the sentences.`,
+          )
+        : t(
+            'Cümleleri yapay zekâ toparlar. Modeller’den bir düzenleyici indirin.',
+            'AI tidies the sentences. Download an editor in Models.',
+          ),
+    ],
+  ];
+  return (
+    <>
+      <h2>{t('Üslup', 'Tone')}</h2>
+      <div className="choices" role="radiogroup" aria-label={t('Üslup', 'Tone')}>
+        {tone.map(([id, name, when, example]) => (
+          <button
+            key={id}
+            className="choice"
+            role="radio"
+            aria-checked={settings.tone === id}
+            disabled={busy || settings.cleanupTier === 'off'}
+            onClick={() => void update({ tone: id })}
+          >
+            <b>{name}</b>
+            <small>{when}</small>
+            <span className="bubble">{example}</span>
+          </button>
+        ))}
+      </div>
+      <h2>{t('Otomatik temizleme', 'Auto cleanup')}</h2>
+      <div className="choices three" role="radiogroup" aria-label={t('Temizleme', 'Cleanup')}>
+        {tiers.map(([id, name, what]) => (
+          <button
+            key={id}
+            className="choice"
+            role="radio"
+            aria-checked={settings.cleanupTier === id}
+            disabled={busy || (id === 'rules-and-llm' && !llmReady)}
+            onClick={() => void update({ cleanupTier: id })}
+          >
+            <b>{name}</b>
+            <small>{what}</small>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
 export function Profiles(props: Props) {
-  const { settings, caps, translatorReady, busy, update, editing, setEditing } = props;
+  const {
+    settings,
+    visible,
+    editWriting,
+    caps,
+    translatorReady,
+    llmReady,
+    busy,
+    update,
+    editing,
+    setEditing,
+  } = props;
   const t = useText();
   const wayland = caps.displayServer === 'wayland';
   const create = (name = '', program = '', tone: Tone = 'natural') =>
@@ -489,10 +617,9 @@ export function Profiles(props: Props) {
   return (
     <>
       <header>
-        <h1>{t('Uygulama profilleri', 'App profiles')}</h1>
+        <h1>{t('Üslup', 'Style')}</h1>
         {!editing && (
           <button className="btn primary" disabled={busy || full} onClick={() => create()}>
-            <Icon name="add" />
             {t('Yeni profil', 'New profile')}
           </button>
         )}
@@ -506,9 +633,11 @@ export function Profiles(props: Props) {
         <Editor {...props} draft={draft} change={change} close={() => setEditing(null)} />
       ) : (
         <>
-          <div className="tools">
+          <StyleChoices settings={visible} update={editWriting} {...{ busy, llmReady }} />
+          <h2>{t('Uygulamaya göre', 'Per app')}</h2>
+          <div className="pick-row">
             <ProfilePicker {...{ settings, update, busy }} />
-            <span>
+            <span className="meta">
               {settings.profileId === 'auto'
                 ? t('Kısayola bastığınızda eşleşir', 'Matched when you press the shortcut')
                 : t('Her uygulamada geçerli', 'Applies in every app')}
@@ -551,7 +680,6 @@ export function Profiles(props: Props) {
                   disabled={busy || full || settings.profiles.some((p) => p.name === name)}
                   onClick={() => create(name, caps.platform === 'darwin' ? bundle : program, tone)}
                 >
-                  <Icon name="add" />
                   <b>{name}</b>
                   <span>{tones(t)[tone]}</span>
                 </button>
@@ -564,8 +692,7 @@ export function Profiles(props: Props) {
               )}
             </p>
           </section>
-          <p className="row">
-            <Icon name="lock" />
+          <p>
             {t(
               'Eşleştirme cihazınızda yapılır. Pencere başlıkları ve adresler okunmaz.',
               'Matching happens locally. Window titles and URLs stay private.',

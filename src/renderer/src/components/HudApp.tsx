@@ -3,14 +3,9 @@ import { textFor } from '../../../shared/text';
 import React, { useEffect, useRef, useState } from 'react';
 import type { HudPayload } from '../../../shared/types';
 import { AudioRecorder } from '../audio/audioRecorder';
+import { Icon } from './Ui';
 
 const INITIAL_BARS = new Array<number>(24).fill(0.12);
-
-function formatElapsed(seconds: number): string {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
 
 export const HudApp: React.FC = () => {
   const recorderRef = useRef<AudioRecorder | null>(null);
@@ -149,105 +144,83 @@ export const HudApp: React.FC = () => {
     void window.sozyaz.cancelDictation();
   };
 
+  const { phase, locked, profileName } = hudState;
+  const recording = phase === 'listening' && !!hudState.startedAt;
+  const cancel = (
+    <button
+      type="button"
+      className="hud-cancel"
+      onClick={handleCancelClick}
+      title={t('Dikteyi iptal et (Esc)', 'Cancel dictation (Esc)')}
+      aria-label={t('Dikteyi iptal et', 'Cancel dictation')}
+    >
+      <Icon name="close" />
+    </button>
+  );
+  if (phase === 'idle')
+    return (
+      <div className="hud-shell">
+        <button
+          type="button"
+          className="hud-rest"
+          onClick={() => void window.sozyaz.startFromBar()}
+          title={t('Dikteye başla', 'Start dictating')}
+          aria-label={t('Dikteye başla', 'Start dictating')}
+        >
+          <Icon name="mic" />
+        </button>
+      </div>
+    );
+  const message = {
+    listening: t('Mikrofon açılıyor…', 'Opening mic…'),
+    processing: t('Yazılıyor…', 'Writing…'),
+    done: hudState.message || t('Tamamlandı', 'Done'),
+    empty: hudState.message || t('Konuşma algılanmadı', 'No speech detected'),
+    error: hudState.message || t('Dikte hatası', 'Dictation error'),
+  }[phase];
+  // The five-minute limit only matters once it comes into view.
+  const time = `${Math.floor(elapsedSec / 60)}:${String(elapsedSec % 60).padStart(2, '0')}`;
+
   return (
     <div className="hud-shell">
-      <div className={`hud-pill phase-${hudState.phase}`}>
-        <div className={`hud-mode-badge ${hudState.mode === 'tr-to-en' ? 'tr-to-en' : ''}`}>
-          <span
-            className={`hud-dot ${
-              hudState.phase === 'listening' && hudState.startedAt
-                ? 'recording'
-                : hudState.phase === 'processing'
-                  ? 'processing'
-                  : hudState.phase === 'done'
-                    ? 'done'
-                    : ''
-            }`}
-          />
-          <span>{modeLabel}</span>
-          {hudState.profileName && hudState.phase === 'listening' && (
-            <span className="hud-profile">{hudState.profileName}</span>
-          )}
-        </div>
-
-        <div className="hud-center">
-          {hudState.phase === 'listening' && !hudState.startedAt ? (
-            <span className="hud-status-text">{t('Mikrofon açılıyor…', 'Opening mic…')}</span>
-          ) : hudState.phase === 'listening' ? (
+      <div className={`hud ${phase} ${locked ? '' : 'hud-hold'}`} role="status">
+        {(phase === 'processing' || (phase === 'listening' && locked)) && cancel}
+        {recording ? (
+          <>
             <div
-              className="hud-waveform"
-              aria-label={t('Canlı mikrofon ses dalgası', 'Microphone level')}
+              className="hud-level"
+              role="img"
+              aria-label={t('Mikrofon ses düzeyi', 'Microphone level')}
             >
-              {bars.map((val, idx) => (
-                <div
-                  key={idx}
-                  className="hud-bar"
-                  style={{ height: `${Math.round(val * 28)}px` }}
-                />
+              {bars.slice(0, 16).map((val, idx) => (
+                <i key={idx} style={{ height: `${Math.round(val * 26)}px` }} />
               ))}
             </div>
-          ) : hudState.phase === 'processing' ? (
-            <>
-              <span className="hud-spinner" aria-hidden="true" />
-              <span className="hud-status-text">
-                {hudState.mode === 'tr-to-en'
-                  ? t('TR → EN çevriliyor…', 'Translating TR → EN…')
-                  : hudState.message || t('Çevrimdışı çözümleniyor…', 'Processing offline…')}
-              </span>
-            </>
-          ) : hudState.phase === 'done' ? (
-            <span className="hud-status-text">{hudState.message || t('Tamamlandı', 'Done')}</span>
-          ) : hudState.phase === 'empty' ? (
-            <span className="hud-status-text muted">
-              {hudState.message || t('Konuşma algılanmadı', 'No speech detected')}
+            <span className="hud-note">
+              {[modeLabel, profileName, elapsedSec >= 30 && time].filter(Boolean).join(' · ')}
             </span>
-          ) : hudState.phase === 'error' ? (
-            <span className="hud-status-text">
-              {hudState.message || t('Dikte hatası', 'Dictation error')}
-            </span>
-          ) : (
-            <span className="hud-status-text muted">{t('Çevrimdışı hazır', 'Ready offline')}</span>
-          )}
-        </div>
-
-        <div className="hud-right">
-          {hudState.phase === 'processing' && (
-            <button
-              className="hud-action-btn cancel"
-              onClick={handleCancelClick}
-              aria-label={t('İptal', 'Cancel')}
-            >
-              ✕
-            </button>
-          )}
-          {hudState.phase === 'listening' && (
-            <>
-              <span className={`hud-lock-tag ${hudState.locked ? '' : 'hold'}`}>
-                {hudState.locked ? t('KİLİTLİ', 'LOCKED') : t('BASILI', 'HOLD')}
+          </>
+        ) : (
+          <>
+            {phase === 'processing' && (
+              <span className="thinking" aria-hidden="true">
+                <i />
+                <i />
+                <i />
               </span>
-              <span className="hud-timer">{formatElapsed(elapsedSec)}</span>
-              {hudState.locked && (
-                <button
-                  type="button"
-                  className="hud-action-btn finish"
-                  onClick={handleFinishClick}
-                  title={t('Dikteyi bitir ve yazdır', 'Finish dictation')}
-                >
-                  {t('Bitti', 'Finish')}
-                </button>
-              )}
-              <button
-                type="button"
-                className="hud-action-btn cancel"
-                onClick={handleCancelClick}
-                title={t('Dikteyi iptal et (Esc)', 'Cancel dictation (Esc)')}
-                aria-label={t('Dikteyi iptal et', 'Cancel dictation')}
-              >
-                ✕
-              </button>
-            </>
-          )}
-        </div>
+            )}
+            <span className="hud-message">{message}</span>
+          </>
+        )}
+        {phase === 'listening' && locked && (
+          <button
+            type="button"
+            className="hud-finish"
+            onClick={handleFinishClick}
+            title={t('Bitir ve yazdır', 'Finish and paste')}
+            aria-label={t('Bitir', 'Finish')}
+          />
+        )}
       </div>
     </div>
   );

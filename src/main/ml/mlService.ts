@@ -38,25 +38,26 @@ export interface ModelLocationInfo {
 export class MlService extends EventEmitter {
   private readonly cacheDir: string;
   private readonly bundledModelsDir: string;
-  readonly engine = new Supervisor(
-    (acceleration) =>
-      utilityProcess.fork(
-        workerPath,
-        [
-          this.cacheDir,
-          this.bundledModelsDir,
-          acceleration,
-          app.isPackaged
-            ? path.join(process.resourcesPath, 'silero_vad_v5.onnx')
-            : path.resolve(
-                __dirname,
-                '../../node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx',
-              ),
-        ],
-        { serviceName: 'Sözyaz ML' },
-      ),
-    (event) => this.emit('download-progress', event),
-  );
+  private readonly spawn = (acceleration: AppSettings['acceleration']) =>
+    utilityProcess.fork(
+      workerPath,
+      [
+        this.cacheDir,
+        this.bundledModelsDir,
+        acceleration,
+        app.isPackaged
+          ? path.join(process.resourcesPath, 'silero_vad_v5.onnx')
+          : path.resolve(
+              __dirname,
+              '../../node_modules/@ricky0123/vad-web/dist/silero_vad_v5.onnx',
+            ),
+      ],
+      { serviceName: 'Sözyaz ML' },
+    );
+  private readonly report = (event: DownloadProgressEvent) => this.emit('download-progress', event);
+  readonly engine = new Supervisor(this.spawn, this.report);
+  // A gigabyte takes a while. A second process fetches it so dictation keeps working.
+  private readonly downloads = new Supervisor(this.spawn, this.report);
 
   constructor(cacheDir: string, bundledModelsDir: string) {
     super();
@@ -79,6 +80,7 @@ export class MlService extends EventEmitter {
 
   public async terminate(): Promise<void> {
     this.engine.shutdown();
+    this.downloads.shutdown();
   }
 
   private getModelDir(rootDir: string, modelId: ModelId): string {
@@ -184,7 +186,11 @@ export class MlService extends EventEmitter {
       return;
     }
     await fs.mkdir(this.cacheDir, { recursive: true });
-    await this.engine.call({ type: 'download-model', modelId });
+    try {
+      await this.downloads.call({ type: 'download-model', modelId });
+    } finally {
+      this.downloads.release();
+    }
   }
 
   public async deleteModel(modelId: ModelId): Promise<void> {
@@ -224,6 +230,31 @@ export class MlService extends EventEmitter {
       cleanupTier: settings.cleanupTier,
       text,
     });
+  }
+
+  /** Command mode and AI cleanup need an editor: a downloaded model, or a server the user runs. */
+  public async editorReady(settings: AppSettings): Promise<boolean> {
+    return (
+      settings.editor !== 'qwen' ||
+      (await this.resolveModelLocation(settings.cleanupLlmModel)).downloaded
+    );
+  }
+
+  public async runCommand(
+    instruction: string,
+    selection: string,
+    settings: AppSettings,
+  ): Promise<string> {
+    const loc = await this.resolveModelLocation(settings.cleanupLlmModel);
+    const { text } = await this.engine.call<{ text: string }>({
+      type: 'command',
+      ...this.editingOptions(settings),
+      instruction,
+      selection,
+      cleanupLlmModel: settings.cleanupLlmModel,
+      llmCacheDir: loc.cacheRootDir,
+    });
+    return text;
   }
 
   /** Turkish is written down first when the user chose that, or when the model can do nothing else. */

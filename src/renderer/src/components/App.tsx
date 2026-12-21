@@ -1,4 +1,5 @@
 import { TRANSLATOR } from '../../../shared/types';
+import { NO_USAGE, type UsageStats } from '../../../shared/stats';
 import { Profiles, type ProfileDraft } from './Profiles';
 import { effectiveSettings, writingPatch } from '../../../shared/profiles';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -20,16 +21,28 @@ import {
   type SystemCapabilities,
 } from '../../../shared/types';
 import { DictateStudio } from './DictateStudio';
+import { Dictionary } from './Dictionary';
 import { HistoryList } from './HistoryList';
+import { Snippets } from './Snippets';
 import { ModelManager } from './ModelManager';
 import { SettingsPanel, type SettingsPanelId } from './SettingsPanel';
-import { Icon, Language } from './Ui';
+import { Icon, Language, Wordmark } from './Ui';
 
 const api = window.sozyaz;
-const tabs: AppTabId[] = ['dictate', 'history', 'models', 'settings', 'profiles'];
+const tabs: AppTabId[] = [
+  'history',
+  'dictionary',
+  'snippets',
+  'profiles',
+  'dictate',
+  'models',
+  'settings',
+];
+// Models and settings sit at the foot of the sidebar.
+const MAIN_TABS = 5;
 
 export function App() {
-  const [active, setActive] = useState<AppTabId>('dictate');
+  const [active, setActive] = useState<AppTabId>('history');
   const [settingsPanel, setSettingsPanel] = useState<SettingsPanelId>('audio');
   const [profileDraft, setProfileDraft] = useState<ProfileDraft | null>(null);
   const [issue, setIssue] = useState<SystemCapabilities['settingsIssue']>();
@@ -41,6 +54,7 @@ export function App() {
   const current = useRef(settings);
   const [models, setModels] = useState<ModelStatus[]>([]);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [stats, setStats] = useState<UsageStats>(NO_USAGE);
   const [caps, setCaps] = useState<SystemCapabilities | null>(null);
   const platform = useRef<NodeJS.Platform>('linux');
   const focusedAt = useRef(0);
@@ -55,11 +69,13 @@ export function App() {
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
   const t = textFor(settings.uiLanguage);
   const labels = {
-    dictate: t('Stüdyo', 'Studio'),
-    history: t('Geçmiş', 'History'),
+    history: t('Ana sayfa', 'Home'),
+    dictionary: t('Sözlük', 'Dictionary'),
+    snippets: t('Kısa metinler', 'Snippets'),
+    profiles: t('Üslup', 'Style'),
+    dictate: t('Karalama', 'Scratchpad'),
     models: t('Modeller', 'Models'),
     settings: t('Ayarlar', 'Settings'),
-    profiles: t('Profiller', 'Profiles'),
   };
   const hotkey = (key: string) =>
     formatAcceleratorForDisplay(key, caps?.platform ?? 'linux', settings.uiLanguage);
@@ -109,12 +125,19 @@ export function App() {
     window.addEventListener('unhandledrejection', onError);
     window.addEventListener('keydown', onKey);
     window.addEventListener('focus', onFocus);
-    void Promise.all([api.getSettings(), api.getModels(), api.getHistory(), api.getCapabilities()])
-      .then(([s, m, h, c]) => {
+    void Promise.all([
+      api.getSettings(),
+      api.getModels(),
+      api.getHistory(),
+      api.getCapabilities(),
+      api.getStats(),
+    ])
+      .then(([s, m, h, c, usage]) => {
         if (live) {
           sync(s);
           setModels(m);
           setHistory(h);
+          setStats(usage);
           setCaps(c);
           setIssue(c.settingsIssue);
         }
@@ -129,6 +152,7 @@ export function App() {
         void api.getModels().then(setModels);
       }),
       api.onHistoryChanged(setHistory),
+      api.onStats(setStats),
       api.onNavigateTab(setActive),
       api.onModelProgress(setProgress),
       api.onHudState((h) => {
@@ -149,8 +173,8 @@ export function App() {
         setNotice(
           r.focusLost
             ? translate(
-                'Hedef uygulama değişti veya algılanamadı. Metin stüdyoda.',
-                'The target changed or could not be detected. Your text is in Studio.',
+                'Hedef uygulama değişti veya algılanamadı. Metin Karalama’da.',
+                'The target changed or could not be detected. Your text is in Scratchpad.',
               )
             : r.needsReview
               ? r.review?.length
@@ -166,8 +190,8 @@ export function App() {
                   )
               : r.directFallback
                 ? translate(
-                    'OPUS-MT kullanılamadı. Whisper doğrudan çevirdi.',
-                    'OPUS-MT was unavailable. Whisper translated directly.',
+                    'Çeviri modeli kullanılamadı. Whisper doğrudan çevirdi.',
+                    'The translation model was unavailable. Whisper translated directly.',
                   )
                 : r.editorFallback
                   ? translate(
@@ -218,8 +242,10 @@ export function App() {
       setModels(await api.downloadModel(id));
       if (id === TRANSLATOR) {
         const latest = await api.getSettings();
-        if (latest.profileId === settings.profileId)
-          await update(writingPatch(latest, { translation: 'source' }));
+        await update({
+          translation: 'source',
+          profiles: latest.profiles.map((p) => ({ ...p, translation: 'source' })),
+        });
       }
     } catch {
       setNotice(
@@ -236,7 +262,9 @@ export function App() {
   const llmReady =
     settings.editor !== 'qwen' ||
     models.some((m) => m.downloaded && m.id === settings.cleanupLlmModel);
-  const translatorReady = models.some((m) => m.kind === 'translation' && m.downloaded);
+  const translatorReady = models.some((m) => m.id === TRANSLATOR && m.downloaded);
+  const canTranslateText = models.some((m) => m.kind === 'translation' && m.downloaded);
+  const translatorName = (translatorReady ? 'Hy-MT3' : 'OPUS-MT') as string;
   const visible = effectiveSettings(settings);
   const editWriting = (patch: Partial<AppSettings>) => update(writingPatch(settings, patch));
   const needsSetup = !!caps && setupIssues(caps, visible).length > 0;
@@ -260,69 +288,64 @@ export function App() {
     <Language.Provider value={settings.uiLanguage}>
       <div className="layout">
         <aside>
-          <div className="brand">
-            <span className="mark" aria-hidden="true">
-              {[10, 20, 27, 17, 9].map((h) => (
-                <i key={h} style={{ height: h }} />
+          <Wordmark live={listening} />
+          {[tabs.slice(0, MAIN_TABS), tabs.slice(MAIN_TABS)].map((group, end) => (
+            <nav
+              key={end}
+              className={end ? 'nav-end' : ''}
+              aria-label={end ? t('Uygulama', 'App') : t('Ana menü', 'Navigation')}
+            >
+              {group.map((tab) => (
+                <button
+                  key={tab}
+                  id={'nav-' + tab}
+                  aria-current={active === tab ? 'page' : undefined}
+                  onClick={() => setActive(tab)}
+                  title={
+                    labels[tab] +
+                    ' · ' +
+                    (caps.platform === 'darwin' ? '⌘' : 'Ctrl+') +
+                    (tabs.indexOf(tab) + 1)
+                  }
+                >
+                  <Icon name={tab} />
+                  {labels[tab]}
+                  {tab === 'models' &&
+                    (!ready || downloading) &&
+                    dot(
+                      'warn',
+                      downloading
+                        ? t('İndiriliyor', 'Downloading')
+                        : t('Model gerekli', 'Model required'),
+                    )}
+                  {tab === 'dictate' &&
+                    busy &&
+                    dot(
+                      'live',
+                      listening ? t('Dinleniyor', 'Listening') : t('İşleniyor', 'Processing'),
+                    )}
+                  {tab === 'profiles' &&
+                    profileDraft &&
+                    active !== 'profiles' &&
+                    dot('warn', t('Kaydedilmemiş profil', 'Unsaved profile'))}
+                  {tab === 'dictate' &&
+                    !busy &&
+                    needsSetup &&
+                    active !== 'dictate' &&
+                    dot('warn', t('Kurulum eksik', 'Setup incomplete'))}
+                </button>
               ))}
-            </span>
-            Sözyaz
-          </div>
-          <nav aria-label={t('Ana menü', 'Navigation')}>
-            {tabs.map((tab, i) => (
-              <button
-                key={tab}
-                id={'nav-' + tab}
-                aria-current={active === tab ? 'page' : undefined}
-                onClick={() => setActive(tab)}
-                title={labels[tab] + ' · ' + (caps.platform === 'darwin' ? '⌘' : 'Ctrl+') + (i + 1)}
-              >
-                <Icon name={tab} />
-                {labels[tab]}
-                {tab === 'history' && history.length > 0 && <small>{history.length}</small>}
-                {tab === 'models' &&
-                  (!ready || downloading) &&
-                  dot(
-                    'warn',
-                    downloading
-                      ? t('İndiriliyor', 'Downloading')
-                      : t('Model gerekli', 'Model required'),
-                  )}
-                {tab === 'dictate' &&
-                  busy &&
-                  dot(
-                    'live',
-                    listening ? t('Dinleniyor', 'Listening') : t('İşleniyor', 'Processing'),
-                  )}
-                {tab === 'profiles' &&
-                  profileDraft &&
-                  active !== 'profiles' &&
-                  dot('warn', t('Kaydedilmemiş profil', 'Unsaved profile'))}
-                {tab === 'dictate' &&
-                  !busy &&
-                  needsSetup &&
-                  active !== 'dictate' &&
-                  dot('warn', t('Kurulum eksik', 'Setup incomplete'))}
-              </button>
-            ))}
-          </nav>
+            </nav>
+          ))}
           <div className="side-bottom">
             <div className="side-info">
-              <div className="eyebrow">{t('Kısayollar', 'Shortcuts')}</div>
               <button onClick={() => openTab('settings', 'shortcuts')}>
                 {t('Dikte', 'Dictate')} <kbd>{hotkey(settings.hotkey)}</kbd>
-              </button>
-              <button onClick={() => openTab('settings', 'shortcuts')}>
-                {t('Mod', 'Mode')} <kbd>{hotkey(settings.modeSwitchHotkey)}</kbd>
               </button>
             </div>
             <div className="side-footer">
               <span>Ege Berk</span>
-              <div
-                className="segmented mini"
-                role="group"
-                aria-label="Arayüz dili / Interface language"
-              >
+              <div className="langs" role="group" aria-label="Arayüz dili / Interface language">
                 {(['tr', 'en'] as const).map((lang) => (
                   <button
                     key={lang}
@@ -339,7 +362,7 @@ export function App() {
           </div>
         </aside>
         <main>
-          <div className="inner">
+          <div className={active === 'dictate' ? 'inner studio' : 'inner'}>
             {issue && (
               <div className="banner" role="alert" id="settings-issue">
                 {
@@ -389,7 +412,7 @@ export function App() {
               </div>
             )}
             {busy && active !== 'dictate' && (
-              <div className="banner" role="status">
+              <div className={'banner ' + (listening ? 'on-air' : 'working')} role="status">
                 {listening ? t('Dinleniyor…', 'Listening…') : t('İşleniyor…', 'Processing…')}
                 <div className="row">
                   <button className="btn" onClick={() => void api.cancelDictation()}>
@@ -414,7 +437,8 @@ export function App() {
                   caps,
                   ready,
                   llmReady,
-                  translatorReady,
+                  translatorReady: canTranslateText,
+                  translatorName,
                 }}
                 installTranslator={() => download(TRANSLATOR)}
                 settings={visible}
@@ -425,19 +449,35 @@ export function App() {
                 forget={() => setResult(null)}
                 follow={follow}
                 followed={() => setFollow(false)}
-                refreshCaps={refresh}
               />
             )}
             {active === 'profiles' && (
               <Profiles
-                {...{ settings, update, busy, caps, llmReady, translatorReady }}
+                {...{ settings, visible, update, editWriting, busy, caps, llmReady }}
+                translatorReady={canTranslateText}
                 editing={profileDraft}
                 setEditing={setProfileDraft}
               />
             )}
             {active === 'history' && (
               <HistoryList
+                {...{ stats, busy, caps }}
                 entries={history}
+                settings={visible}
+                update={editWriting}
+                hotkey={hotkey(settings.hotkey)}
+                open={openTab}
+                refreshCaps={refresh}
+                upgrade={
+                  translatorReady
+                    ? undefined
+                    : {
+                        start: () => download(TRANSLATOR),
+                        running: downloading === TRANSLATOR,
+                        blocked: !!downloading,
+                        progress: progress?.modelId === TRANSLATOR ? progress : null,
+                      }
+                }
                 save={settings.saveHistory}
                 insert={(text) => {
                   setDraft((prev) => appendTake(prev, text, true));
@@ -454,6 +494,8 @@ export function App() {
                 }}
               />
             )}
+            {active === 'dictionary' && <Dictionary {...{ settings, update }} />}
+            {active === 'snippets' && <Snippets {...{ settings, update }} />}
             {active === 'models' && (
               <ModelManager
                 {...{ models, downloading, progress, download, caps, busy }}

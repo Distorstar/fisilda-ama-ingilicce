@@ -98,6 +98,20 @@ describe('Kayıtlı profil ve sözlük kurtarma', () => {
     expect(() => readSettings({ profiles: [profile, twin] })).toThrow();
   });
 
+  it('keeps valid snippets next to a malformed one', () => {
+    const out: { repaired?: boolean } = {};
+    const good = { trigger: 'imzam', text: 'Sevgiler' };
+    const read = readSettings(
+      { snippets: [good, { trigger: '...', text: 'x' }, { trigger: 'boş', text: ' ' }] },
+      DEFAULT_SETTINGS,
+      false,
+      out,
+    );
+    expect(read.snippets).toEqual([good]);
+    expect(out.repaired).toBe(true);
+    expect(() => readSettings({ snippets: [{ ...good, extra: 1 }] })).toThrow();
+    expect(() => readSettings({ theme: 'sepia' })).toThrow();
+  });
   it('keeps valid glossary entries next to a malformed one', () => {
     const terms = [
       { heard: 'super base', written: 'Supabase' },

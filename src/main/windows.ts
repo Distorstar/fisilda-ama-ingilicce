@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
-import { BrowserWindow, app, screen, type NativeImage } from 'electron';
+import { BrowserWindow, app, nativeTheme, screen, type NativeImage } from 'electron';
 
 export function rendererUrl(hud: boolean): string {
   const dev = !app.isPackaged && process.env.ELECTRON_RENDERER_URL;
@@ -21,6 +21,9 @@ function loadRenderer(win: BrowserWindow, hud: boolean) {
 
 const HUD_WIDTH = 420;
 const HUD_HEIGHT = 92;
+// Between dictations the window shrinks to the bar, so it never covers what is behind it.
+const BAR_WIDTH = 72;
+const BAR_HEIGHT = 34;
 
 export function createMainWindow(icon?: NativeImage): BrowserWindow {
   const win = new BrowserWindow({
@@ -29,7 +32,8 @@ export function createMainWindow(icon?: NativeImage): BrowserWindow {
     minWidth: 780,
     minHeight: 580,
     show: false,
-    backgroundColor: '#101317',
+    // Matches --desk in tokens.css so the window does not flash before the first paint.
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#171613' : '#f4f2e9',
     title: 'Sözyaz',
     icon,
     webPreferences: {
@@ -86,16 +90,22 @@ export function createHudWindow(): BrowserWindow {
   return hud;
 }
 
-export function positionAndShowHud(hud: BrowserWindow): void {
+export const positionAndShowHud = (hud: BrowserWindow) => place(hud, HUD_WIDTH, HUD_HEIGHT, 22);
+export const dockHud = (hud: BrowserWindow) => place(hud, BAR_WIDTH, BAR_HEIGHT, 2);
+
+function place(hud: BrowserWindow, w: number, h: number, gap: number): void {
   if (hud.isDestroyed()) return;
 
   try {
     const cursor = screen.getCursorScreenPoint();
     const display = screen.getDisplayNearestPoint(cursor);
     const { x, y, width, height } = display.workArea;
-    const posX = Math.round(x + (width - HUD_WIDTH) / 2);
-    const posY = Math.round(y + height - HUD_HEIGHT - 22);
-    hud.setPosition(posX, posY, false);
+    hud.setBounds({
+      x: Math.round(x + (width - w) / 2),
+      y: Math.round(y + height - h - gap),
+      width: w,
+      height: h,
+    });
   } catch {
     // ignore screen positioning error in virtual displays
   }

@@ -59,7 +59,9 @@ function editor(profile: Partial<AppProfile>, global: Partial<AppSettings> = {})
       { value: settings.uiLanguage },
       createElement(Profiles, {
         settings,
+        visible: settings,
         update: async () => {},
+        editWriting: async () => {},
         editing: { base: stored, profile: { ...stored, ...profile } },
         setEditing: () => {},
         caps: { platform: 'linux', displayServer: 'x11' } as SystemCapabilities,

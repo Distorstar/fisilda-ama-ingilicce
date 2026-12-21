@@ -23,10 +23,10 @@ const render = (language: UiLanguage) =>
 describe('Kurulum kartı', () => {
   it('kısayol yokken Stüdyo sekmesini adıyla anar', () => {
     expect(render('tr')).toContain(
-      'Genel kısayol kullanılamıyor. Stüdyoda düğmeyle dikte edebilirsiniz.',
+      'Genel kısayol kullanılamıyor. Karalamada düğmeyle dikte edebilirsiniz.',
     );
     expect(render('en')).toContain(
-      'Global shortcut unavailable. You can still dictate in Studio with the button.',
+      'Global shortcut unavailable. You can still dictate in Scratchpad with the button.',
     );
   });
 });

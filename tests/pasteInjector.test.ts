@@ -2,7 +2,7 @@ import { clipboard } from 'electron';
 import { KEY_CODES } from '../src/shared/hotkeys';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
-import { deliverText } from '../src/main/pasteInjector';
+import { copySelection, deliverText, sendEnter } from '../src/main/pasteInjector';
 
 const board = vi.hoisted(() => {
   class ClipboardItem {
@@ -70,6 +70,38 @@ describe('Pano güvenliği', () => {
     await vi.runAllTimersAsync();
     expect((await pending).pasted).toBe(true);
     expect(board.text).toBe('before');
+  });
+  it('reads the selection through the clipboard and puts the clipboard back', async () => {
+    adapter.keyTap.mockImplementation(() => {
+      board.text = 'selected text';
+    });
+    const pending = copySelection(adapter, 'default');
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe('selected text');
+    expect(board.text).toBe('before');
+  });
+  it('reports no selection when the application copies nothing', async () => {
+    adapter.keyTap.mockImplementation(() => undefined);
+    const pending = copySelection(adapter, 'default');
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe('');
+    expect(board.text).toBe('before');
+  });
+  it('never sends a bare Ctrl+C to a terminal profile', async () => {
+    adapter.keyTap.mockImplementation(() => undefined);
+    const pending = copySelection(adapter, 'shift-v');
+    await vi.runAllTimersAsync();
+    await pending;
+    const [key, modifiers] = adapter.keyTap.mock.calls[0];
+    expect(key).toBe(KEY_CODES.C);
+    if (process.platform !== 'darwin') expect(modifiers).toContain(KEY_CODES.Shift);
+  });
+  it('presses Enter once', async () => {
+    adapter.keyTap.mockImplementation(() => undefined);
+    const pending = sendEnter(adapter);
+    await vi.runAllTimersAsync();
+    await pending;
+    expect(adapter.keyTap.mock.calls).toEqual([[KEY_CODES.Enter, []]]);
   });
   it('iptal edilen işlem panoya dokunmaz', async () => {
     await deliverText('draft', restore, adapter, () => false);

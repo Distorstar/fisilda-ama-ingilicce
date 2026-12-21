@@ -9,7 +9,7 @@ export function tabShortcutIndex(
   },
   platform: NodeJS.Platform,
 ): number | null {
-  const match = /^Digit([1-5])$/.exec(e.code);
+  const match = /^Digit([1-7])$/.exec(e.code);
   if (!match || e.shiftKey || e.altGraph) return null;
   // On macOS Option + digit types characters such as '#' and '$'.
   const held =

@@ -4,6 +4,7 @@ const key = (text: string) =>
   text
     .toLocaleLowerCase('tr')
     .replace(/ı/gu, 'i')
+    .replace(/['’]/gu, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
 
@@ -31,7 +32,10 @@ export function holdSnippets(text: string, snippets: Snippet[]) {
   for (const { words, text: saved } of ordered) {
     const pattern = new RegExp(
       '(?<![\\p{L}\\p{N}_])' +
-        words.map((word) => word.replace(/i/gu, '[iıİI]')).join('[^\\p{L}\\p{N}]+') +
+        words
+          // Whisper likes to set an ending off: "link'im" for "linkim".
+          .map((word) => [...word].map((c) => (c === 'i' ? '[iıİI]' : c)).join("['’]?"))
+          .join('[^\\p{L}\\p{N}]+') +
         '(?![\\p{L}\\p{N}_])',
       'giu',
     );

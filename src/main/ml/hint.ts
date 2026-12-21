@@ -1,4 +1,4 @@
-import type { Term } from '../../shared/types';
+import type { Snippet, Term } from '../../shared/types';
 
 /**
  * Whisper reads a prompt as the text just before the recording and keeps to its spelling. These
@@ -14,12 +14,17 @@ const DEVELOPER =
 
 const MAX_WORDS_LENGTH = 260;
 
-export function speechHint(terms: Term[], technical: boolean): string {
+export function speechHint(
+  terms: Term[],
+  technical: boolean,
+  snippets: Pick<Snippet, 'trigger'>[] = [],
+): string {
   const words: string[] = [];
   let length = 0;
   // The newest entries are the ones the user just noticed were wrong.
-  for (const { written } of [...terms].reverse()) {
-    const word = written.replace(/\s+/gu, ' ').trim();
+  const spoken = [...snippets.map((s) => s.trigger), ...terms.map((term) => term.written)];
+  for (const entry of spoken.reverse()) {
+    const word = entry.replace(/\s+/gu, ' ').trim();
     if (word.length > 40 || words.includes(word)) continue;
     if ((length += word.length + 2) > MAX_WORDS_LENGTH) break;
     words.push(word);

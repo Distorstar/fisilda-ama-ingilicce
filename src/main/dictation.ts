@@ -27,7 +27,7 @@ export class Dictation {
     base: AppSettings,
     readonly studio: boolean,
     detect?: () => Promise<Foreground | null>,
-    quick?: QuickKey,
+    readonly quick?: QuickKey,
   ) {
     this.settings = effectiveSettings(base);
     this.profileName = selectProfile(base)?.name;
@@ -56,8 +56,22 @@ export class Dictation {
           mode: 'same-language',
           cleanupTier: 'off',
           terms: [],
+          snippets: [],
           promptPrefix: '',
           promptSuffix: '',
+        };
+      else if (quick === 'commandHotkey')
+        // The instruction itself is only read, so it needs neither English nor a tone.
+        this.settings = {
+          ...this.settings,
+          mode: 'same-language',
+          sameLanguageSource:
+            this.settings.mode === 'tr-to-en' ? 'turkish' : this.settings.sameLanguageSource,
+          cleanupTier: 'rules-only',
+          tone: 'natural',
+          structure: false,
+          incremental: false,
+          snippets: [],
         };
       else if (quick === 'translateHotkey')
         this.settings = {

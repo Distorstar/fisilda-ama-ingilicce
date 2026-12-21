@@ -3,30 +3,12 @@ import type { CleanupLlmModelId, ModelId, ModelSpec, TranslatorId, WhisperModelI
 
 export const MODEL_SPECS: ModelSpec[] = [
   {
-    id: ACCURATE_WHISPER,
-    kind: 'whisper',
-    name: 'Whisper Large v3 Turbo',
-    subtitle: 'ONNX · q8 nicemlenmiş',
-    approxSizeMb: 1090,
-    recommended: true,
-    sourceOnly: true,
-    revision: '360ebcde2559d60bb474678be3c1de9ef347d01a',
-    dtype: {
-      encoder_model: 'q8',
-      decoder_model_merged: 'q8',
-    },
-    description:
-      'En doğru seçenek. Türkçe cümle içindeki teknik terimleri en iyi o tanır. İngilizceye çeviri için Hy-MT3 ile birlikte çalışır.',
-    descriptionEn:
-      'The most accurate option, and the best at technical terms inside Turkish sentences. Works together with Hy-MT3 for English.',
-  },
-  {
     id: 'onnx-community/whisper-medium-ONNX',
     kind: 'whisper',
     name: 'Whisper Medium',
     subtitle: 'ONNX · q8 nicemlenmiş',
     approxSizeMb: 945,
-    recommended: false,
+    recommended: true,
     dtype: {
       encoder_model: 'q8',
       decoder_model_merged: 'q8',
@@ -34,6 +16,24 @@ export const MODEL_SPECS: ModelSpec[] = [
     description:
       'Kurulumla gelir. Ek indirme olmadan Türkçe konuşmayı doğrudan İngilizceye çevirir.',
     descriptionEn: 'Comes with the app. Turns Turkish speech into English with no extra download.',
+  },
+  {
+    id: ACCURATE_WHISPER,
+    kind: 'whisper',
+    name: 'Whisper Large v3 Turbo',
+    subtitle: 'ONNX · q8 nicemlenmiş',
+    approxSizeMb: 1090,
+    recommended: false,
+    sourceOnly: true,
+    revision: '360ebcde2559d60bb474678be3c1de9ef347d01a',
+    dtype: {
+      encoder_model: 'q8',
+      decoder_model_merged: 'q8',
+    },
+    description:
+      'Daha büyük bir tanıma modeli. Gürültülü ortamda veya hızlı konuşurken deneyin. Daha yavaş olabilir. İngilizce için Hy-MT3 gerekir.',
+    descriptionEn:
+      'A larger recognition model. Try it in noisy rooms or if you speak fast. It can be slower, and needs Hy-MT3 for English.',
   },
   {
     id: 'onnx-community/whisper-small',

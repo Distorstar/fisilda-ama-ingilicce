@@ -6,7 +6,7 @@ import type {
   ModelStatus,
   SystemCapabilities,
 } from '../../../shared/types';
-import { Icon, useText } from './Ui';
+import { useText } from './Ui';
 
 interface Props {
   models: ModelStatus[];
@@ -35,12 +35,18 @@ export function ModelManager({
   const [deleting, setDeleting] = useState(false);
   const disabled = !!downloading || deleting || busy;
 
+  const translator = models.some((m) => m.kind === 'translation' && m.downloaded);
+
   function row(m: ModelStatus) {
+    // Two translators can be on disk; only the better one is used.
+    const outdone =
+      m.retired &&
+      models.some((other) => other.kind === m.kind && !other.retired && other.downloaded);
     const selected =
       m.kind === 'whisper'
         ? m.id === settings.whisperModel
         : m.kind === 'translation'
-          ? settings.translation === 'source'
+          ? settings.translation === 'source' && !outdone
           : settings.editor === 'qwen' &&
             m.id === settings.cleanupLlmModel &&
             settings.cleanupTier === 'rules-and-llm';
@@ -67,6 +73,9 @@ export function ModelManager({
           <div className="row wrap">
             <b>{m.name}</b>
             {active && <span className="badge">{t('Etkin', 'Active')}</span>}
+            {m.recommended && !active && (
+              <span className="badge new">{t('Önerilir', 'Recommended')}</span>
+            )}
             {m.bundled && <span className="meta">{t('Dahili', 'Bundled')}</span>}
           </div>
           <span className="meta">
@@ -80,7 +89,6 @@ export function ModelManager({
         <div className="row wrap">
           {!m.downloaded ? (
             <button className="btn" disabled={disabled} onClick={() => void download(m.id)}>
-              <Icon name="download" />
               {downloading === m.id
                 ? t('İndiriliyor…', 'Downloading…')
                 : m.kind === 'translation'
@@ -88,8 +96,13 @@ export function ModelManager({
                   : t('İndir', 'Download')}
             </button>
           ) : (
-            !active && (
-              <button className="btn" disabled={disabled} onClick={() => void activate()}>
+            !active &&
+            !outdone && (
+              <button
+                className="btn"
+                disabled={disabled || (m.sourceOnly && !translator)}
+                onClick={() => void activate()}
+              >
                 {t('Etkinleştir', 'Activate')}
               </button>
             )
@@ -163,18 +176,18 @@ export function ModelManager({
   return (
     <>
       <header>
-        <h1>{t('Yerel modeller', 'Local models')}</h1>
+        <h1>{t('Modeller', 'Models')}</h1>
       </header>
       <p>
         {t(
-          'İndirme için internet gerekir. Dikte ve düzenleme cihazınızda çalışır.',
-          'Downloads need internet access. Dictation and editing run on your device.',
+          'Hepsi cihazınızda çalışır. İnternet yalnızca indirirken gerekir; indirme sürerken dikte edebilirsiniz.',
+          'Everything runs on your device. You only need the internet to download, and you can keep dictating meanwhile.',
         )}
       </p>
       {settings.profiles.some((p) => p.id === settings.profileId) && (
-        <p className="badge">
+        <p>
           {t('Etkin profil', 'Active profile')} ·{' '}
-          {settings.profiles.find((p) => p.id === settings.profileId)?.name}
+          <b>{settings.profiles.find((p) => p.id === settings.profileId)?.name}</b>
         </p>
       )}
       {busy && (
@@ -186,15 +199,15 @@ export function ModelManager({
         </p>
       )}
       <section className="card">
-        <h2>{t('Konuşma tanıma ve çeviri', 'Speech recognition and translation')}</h2>
+        <h2>{t('Konuşma tanıma', 'Speech recognition')}</h2>
         {models.filter((m) => m.kind === 'whisper').map(row)}
       </section>
       <section className="card">
-        <h2>{t('Önce Türkçe metni düzelt', 'Edit Turkish before translating')}</h2>
+        <h2>{t('Çeviri', 'Translation')}</h2>
         {models.filter((m) => m.kind === 'translation').map(row)}
       </section>
       <section className="card">
-        <h2>{t('İsteğe bağlı metin düzenleme', 'Optional text editing')}</h2>
+        <h2>{t('Yapay zekâ düzenleyicisi', 'AI editor')}</h2>
         {models.filter((m) => m.kind === 'llm').map(row)}
       </section>
       <details>

@@ -37,7 +37,7 @@ describe('Sekme kısayolları', () => {
         tabShortcutIndex(key('Digit1', { ctrlKey: true, shiftKey: true }), platform),
       ).toBeNull();
     }
-    for (const code of ['Digit6', 'Digit0', 'Numpad1', 'KeyA'])
+    for (const code of ['Digit8', 'Digit0', 'Numpad1', 'KeyA'])
       expect(tabShortcutIndex(key(code, { ctrlKey: true, metaKey: true }), 'linux')).toBeNull();
     expect(tabShortcutIndex(key('Digit1'), 'linux')).toBeNull();
   });

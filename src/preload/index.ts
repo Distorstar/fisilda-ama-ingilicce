@@ -46,12 +46,14 @@ const api: SozyazApi = {
   getHistory: () => ipcRenderer.invoke('history:get'),
   deleteHistoryItem: (id: string) => ipcRenderer.invoke('history:delete', id),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
+  getStats: () => ipcRenderer.invoke('stats:get'),
   getCapabilities: () => ipcRenderer.invoke('system:capabilities'),
   requestPermissions: (kind: 'microphone' | 'accessibility') =>
     ipcRenderer.invoke('system:request-permission', kind),
   setHotkeyCaptureMode: (capturing: boolean) =>
     ipcRenderer.invoke('hotkeys:capture-mode', capturing),
   copyToClipboard: (text: string) => ipcRenderer.invoke('clipboard:write', text),
+  startFromBar: () => ipcRenderer.invoke('dictation:start-bar'),
   startStudioDictation: () => ipcRenderer.invoke('dictation:start-studio'),
   stopStudioDictation: () => ipcRenderer.invoke('dictation:stop-studio'),
   stopDictation: () => ipcRenderer.invoke('dictation:stop'),
@@ -97,6 +99,7 @@ const api: SozyazApi = {
     subscribe('dictation:result', listener),
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) =>
     subscribe('history:changed', listener),
+  onStats: (listener) => subscribe('stats:changed', listener),
   onNavigateTab: (listener: (tab: AppTabId) => void) => subscribe('app:navigate-tab', listener),
 };
 
@@ -110,6 +113,7 @@ const {
   onHudStartRecording,
   onHudStopRecording,
   onHudCancelRecording,
+  startFromBar,
   onHudState,
   stopDictation,
   cancelDictation,
@@ -117,6 +121,7 @@ const {
 } = api;
 const common = { onHudState, stopDictation, cancelDictation };
 const hud = {
+  startFromBar,
   onMicrophone,
   reportReady,
   reportChunk,

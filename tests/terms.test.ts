@@ -50,6 +50,7 @@ describe('speech hint', () => {
     const terms = ['Koolify', 'Ayşe Nur'].map((word) => ({ heard: word, written: word }));
     expect(speechHint(terms, false)).toBe('Bugün Ayşe Nur ve Koolify hakkında konuşuyoruz.');
     expect(speechHint([], false)).toBe('');
+    expect(speechHint([], false, [{ trigger: 'e-posta imzam' }])).toContain('e-posta imzam');
     expect(speechHint([], true)).toContain('pull request');
     const many = Array.from({ length: 100 }, (_, i) => ({ heard: 'x', written: 'Kelime' + i }));
     expect(speechHint(many, false).length).toBeLessThan(330);

@@ -9,6 +9,7 @@ import {
   type TranslationInfo,
   type TranslatorId,
 } from '../../shared/types';
+import { buildCommandMessages, cleanReply } from '../cleanup/command';
 import { holdSnippets, wholeSnippet } from '../cleanup/snippets';
 import { echoesHint, speechHint } from './hint';
 import { translateSource, translationChunks } from './translation';
@@ -60,6 +61,14 @@ type WorkerRequest =
   | { requestId: string; type: 'download-model'; modelId: ModelId }
   | { requestId: string; type: 'load-model'; modelId: ModelId; modelCacheDir?: string }
   | { requestId: string; type: 'unload-model'; modelId: ModelId }
+  | (EditorOptions & {
+      requestId: string;
+      type: 'command';
+      instruction: string;
+      selection: string;
+      cleanupLlmModel: CleanupLlmModelId;
+      llmCacheDir?: string;
+    })
   | (EditorOptions & {
       requestId: string;
       type: 'translate-ahead';
@@ -562,6 +571,20 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       return { unloaded: true };
     }
 
+    case 'command': {
+      const messages = buildCommandMessages(msg.instruction, msg.selection);
+      if (msg.editor !== 'qwen')
+        return { text: cleanReply(await editLocally(msg.editor, msg.editorModel, messages)) };
+      const generator = await ensureLlmLoaded(
+        msg.cleanupLlmModel,
+        false,
+        msg.llmCacheDir || cacheDir,
+      );
+      const output = await generator(messages, { max_new_tokens: 700, do_sample: false });
+      const reply = (output as { generated_text: { content: string }[] }[])[0].generated_text;
+      return { text: cleanReply(reply.at(-1)?.content ?? '') };
+    }
+
     case 'translate-ahead': {
       if (!msg.translationModel || !msg.translationCacheDir || msg.cleanupTier === 'off') return {};
       const model = await loadTranslator(msg.translationModel, msg.translationCacheDir);
@@ -617,7 +640,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         // Turkish written as Turkish gets one.
         let hint =
           language === 'turkish' && opts.task === 'transcribe'
-            ? speechHint(msg.terms ?? [], msg.technical !== false)
+            ? speechHint(msg.terms ?? [], msg.technical !== false, msg.snippets)
             : '';
         const run = async () => {
           const asr = await load();

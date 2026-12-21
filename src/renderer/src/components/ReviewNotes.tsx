@@ -2,7 +2,6 @@ import { useContext } from 'react';
 import { reviewLabel } from '../../../shared/review';
 import type { ReviewNote } from '../../../shared/types';
 import { Language, useText } from './Ui';
-import '../styles/review.css';
 
 export function ReviewNotes({ notes }: { notes: ReviewNote[] }) {
   const t = useText();
@@ -33,10 +32,10 @@ export function ReviewFlag({ notes }: { notes?: ReviewNote[] }) {
   const t = useText();
   const language = useContext(Language);
   return (
-    <b>
-      {notes?.length
-        ? reviewLabel(notes[0].reason, language) + ' · '
-        : t('Kontrol edin · ', 'Review · ')}
-    </b>
+    <>
+      <mark>
+        {notes?.length ? reviewLabel(notes[0].reason, language) : t('Kontrol edin', 'Review')}
+      </mark>{' '}
+    </>
   );
 }

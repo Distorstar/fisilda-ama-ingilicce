@@ -1,17 +1,26 @@
+/* Warm paper with one white page on it. Forest marks what is on, lavender what is new,
+   butter the headline of a page. Red belongs to the microphone alone. */
 :root {
-  color-scheme: dark;
-  --canvas: #101317;
-  --sidebar: #161a20;
-  --surface: #191e25;
-  --field: #12171d;
-  --line: #2b333d;
-  --hover: #252d37;
-  --text: #f1f5fa;
-  --muted: #a4b0bf;
-  --mint: #82ead0;
-  --mint-low: #203b38;
-  --warning: #ffc47e;
-  --red: #ff979d;
-  --font:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  color-scheme: light dark;
+  --desk: light-dark(#f4f2e9, #171613);
+  --page: light-dark(#ffffff, #211f1c);
+  --tint: light-dark(#f8f7f1, #2a2824);
+  --press: light-dark(#e8e5d8, #35322c);
+  --ink: light-dark(#1b1a17, #f2efe6);
+  --soft: light-dark(#69655a, #aaa598);
+  --line: light-dark(#e9e6db, #383530);
+  --edge: light-dark(#cdc8b9, #57534a);
+  --solid: light-dark(#1b1a17, #f2efe6);
+  --on-solid: light-dark(#ffffff, #1b1a17);
+  --forest: light-dark(#034f46, #8fd6c8);
+  --forest-fill: light-dark(#034f46, #1f7a6d);
+  --lavender: light-dark(#f1dcff, #3a2c46);
+  --butter: light-dark(#fffde3, #2f2c1f);
+  --butter-line: light-dark(#eeeac0, #4a4530);
+  --warn: light-dark(#ffeeb8, #4a3d17);
+  --warn-ink: light-dark(#3d2f00, #ffe9a8);
+  --alarm: light-dark(#b3261e, #ff9b8f);
+  --rec: #e5484d;
+  --font: 'Figtree', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --serif: 'EB Garamond', Georgia, 'Times New Roman', serif;
 }

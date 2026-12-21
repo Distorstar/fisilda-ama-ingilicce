@@ -8,12 +8,38 @@ import {
   type HistoryDay,
   type HistoryFilter,
 } from '../../../shared/history';
-import type { HistoryEntry } from '../../../shared/types';
+import type {
+  AppSettings,
+  AppTabId,
+  DownloadProgressEvent,
+  HistoryEntry,
+  SystemCapabilities,
+} from '../../../shared/types';
+import { streak, wordsPerMinute, type UsageStats } from '../../../shared/stats';
+import { setupIssues } from '../../../shared/setup';
+import type { SettingsPanelId } from './SettingsPanel';
+import { SetupCard } from './SetupCard';
 import { modeLabel } from '../../../shared/text';
 import { Copy, Icon, Language, useText } from './Ui';
-import '../styles/history.css';
+
+interface Upgrade {
+  start: () => Promise<void>;
+  running: boolean;
+  blocked: boolean;
+  progress: DownloadProgressEvent | null;
+}
 
 interface Props {
+  stats: UsageStats;
+  settings: AppSettings;
+  update: (patch: Partial<AppSettings>) => Promise<void>;
+  busy: boolean;
+  caps: SystemCapabilities;
+  hotkey: string;
+  open: (tab: AppTabId, panel?: SettingsPanelId) => void;
+  refreshCaps: () => Promise<void>;
+  /** Missing once the better translator is installed. */
+  upgrade?: Upgrade;
   entries: HistoryEntry[];
   save: boolean;
   insert: (text: string) => void;
@@ -22,11 +48,64 @@ interface Props {
   clear: () => Promise<void>;
 }
 
-const initial: { query: string; filter: HistoryFilter } = { query: '', filter: 'all' };
+const initial: { query: string; filter: HistoryFilter } = {
+  query: '',
+  filter: 'all',
+};
 // Outlives the component so a search survives trips to Studio and back.
 let remembered = initial;
 
-export function HistoryList({ entries, save, insert, openStudio, remove, clear }: Props) {
+function UpgradeCard({ start, running, blocked, progress }: Upgrade) {
+  const t = useText();
+  const percent = Math.floor(progress?.progress ?? 0);
+  return (
+    <section className="hero new" id="upgrade">
+      <h2>
+        {t('Teknik terimler', 'Technical terms,')} <em>{t('doğru yazılsın.', 'written right.')}</em>
+      </h2>
+      <p>
+        {t(
+          'Hy-MT3 çeviri modelini bir kez indirin (1,1 GB). Sözyaz önce Türkçenizi yazıya döker, sonra ne istediğinizi bozmadan İngilizceye çevirir. Her şey cihazınızda kalır.',
+          'Download the Hy-MT3 translation model once (1.1 GB). Sözyaz then writes down your Turkish first and turns it into English without changing what you asked for. Everything stays on your device.',
+        )}
+      </p>
+      {running ? (
+        <div role="status">
+          {percent > 0 && percent < 100 ? <progress max={100} value={percent} /> : <progress />}
+          <p>
+            {percent >= 100
+              ? t('Doğrulanıyor…', 'Verifying…')
+              : t(`İndiriliyor… %${percent}`, `Downloading… ${percent}%`)}
+          </p>
+        </div>
+      ) : (
+        <div className="row">
+          <button className="btn primary" disabled={blocked} onClick={() => void start()}>
+            {t('İndir ve kullan', 'Download and use')}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function HistoryList({
+  stats,
+  settings,
+  update,
+  busy,
+  caps,
+  hotkey,
+  open,
+  refreshCaps,
+  upgrade,
+  entries,
+  save,
+  insert,
+  openStudio,
+  remove,
+  clear,
+}: Props) {
   const t = useText();
   const uiLanguage = useContext(Language);
   const [query, setQuery] = useState(remembered.query);
@@ -39,10 +118,7 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
   const narrowed = !!query.trim() || filter !== 'all';
   const unit = entries.length === 1 ? 'entry' : 'entries';
   const count = narrowed
-    ? t(
-        `${shown.length} / ${entries.length} kayıt`,
-        `${shown.length} of ${entries.length} ${unit}`,
-      )
+    ? t(`${shown.length} / ${entries.length} kayıt`, `${shown.length} of ${entries.length} ${unit}`)
     : t(`${entries.length} kayıt`, `${entries.length} ${unit}`);
   const now = new Date();
   const { words: totalWords, minutes: duration } = historyTotals(shown);
@@ -93,54 +169,92 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
         </div>
       );
     return (
-      <button
-        className="flat red"
-        aria-label={all ? t('Tümünü sil', 'Delete all') : t('Sil', 'Delete')}
-        onClick={() => setConfirm(id)}
-      >
-        <Icon name="trash" />
-        {all && t('Tümünü sil', 'Delete all')}
+      <button className="flat red" onClick={() => setConfirm(id)}>
+        {all ? t('Tümünü sil', 'Delete all') : t('Sil', 'Delete')}
       </button>
     );
   }
 
+  const hour = now.getHours();
+  const greeting =
+    hour < 5 || hour >= 18
+      ? t('İyi akşamlar', 'Good evening')
+      : hour < 12
+        ? t('Günaydın', 'Good morning')
+        : t('İyi günler', 'Good afternoon');
+  const issues = setupIssues(caps, settings);
+  const days = streak(stats, now);
+  const pace = wordsPerMinute(stats);
+  const translating = settings.mode === 'tr-to-en';
+
   return (
     <>
       <header>
-        <h1>{t('Dikte geçmişi', 'Dictation history')}</h1>
-        {entries.length > 0 && erase('all')}
+        <h1>{greeting}</h1>
+        {stats.words > 0 && (
+          <div className="stats">
+            <span>
+              <b>{days}</b> {t('gün üst üste', days === 1 ? 'day streak' : 'day streak')}
+            </span>
+            <span>
+              <b>{stats.words.toLocaleString(uiLanguage)}</b> {t('kelime', 'words')}
+            </span>
+            {pace > 0 && (
+              <span>
+                <b>{pace}</b> {t('kelime/dk', 'words/min')}
+              </span>
+            )}
+          </div>
+        )}
       </header>
-      {!save && (
-        <p className="banner">
-          {t(
-            'Geçmiş kapalı. Yeni metinler kaydedilmez.',
-            'History is off. New transcripts will not be stored.',
-          )}
-        </p>
+      {issues.length > 0 && (
+        <SetupCard {...{ issues, caps, settings, open }} refresh={refreshCaps} />
       )}
-      {!entries.length ? (
-        <section className="empty">
-          <Icon name="history" />
-          <h2>{t('Henüz kayıt yok', 'No dictations yet')}</h2>
+      {upgrade && translating && <UpgradeCard {...upgrade} />}
+      {!entries.length && (
+        <section className="hero">
+          <h2>
+            {t('Siz konuşun,', 'You talk.')} <em>{t('Sözyaz yazsın.', 'Sözyaz writes.')}</em>
+          </h2>
           <p>
+            {t('İmleci herhangi bir uygulamaya koyun, ', 'Put the cursor in any app, hold ')}
+            <kbd>{hotkey}</kbd>
             {t(
-              'Geçmiş açıkken son 200 metin burada görünür. Ses kaydedilmez.',
-              'With history on, your last 200 transcripts appear here. Audio is not saved.',
+              ' tuşlarını basılı tutup konuşun. Bırakınca metin oraya yazılır.',
+              ' and speak. Let go and the text appears there.',
             )}
           </p>
-        </section>
-      ) : (
-        <>
-          <p className="meta">
-            {count} ·{' '}
-            {totalWords.toLocaleString(uiLanguage)}{' '}
-            {t('kelime', totalWords === 1 ? 'word' : 'words')} ·{' '}
-            {duration.toLocaleString(uiLanguage, { maximumFractionDigits: 1 })} {t('dk', 'min')}
-          </p>
           <div className="row">
+            <button className="btn primary" onClick={openStudio}>
+              {t('Karalamada dene', 'Try it in Scratchpad')}
+            </button>
+          </div>
+        </section>
+      )}
+      <div className="finder">
+        <div className="segmented" role="group" aria-label={t('Dikte modu', 'Dictation mode')}>
+          <button
+            disabled={busy}
+            aria-pressed={translating}
+            onClick={() => void update({ mode: 'tr-to-en' })}
+          >
+            {t('Türkçe', 'Turkish')}
+            <Icon name="arrow" />
+            {t('İngilizce', 'English')}
+          </button>
+          <button
+            disabled={busy}
+            aria-pressed={!translating}
+            onClick={() => void update({ mode: 'same-language' })}
+          >
+            {t('Aynı dil', 'Same language')}
+          </button>
+        </div>
+        {entries.length > 0 && (
+          <>
             <input
               type="search"
-              placeholder={t('Metinlerde ara…', 'Search transcripts…')}
+              placeholder={t('Ara…', 'Search…')}
               aria-label={t('Ara', 'Search')}
               value={query}
               onChange={(e) => remember({ query: e.target.value, filter })}
@@ -155,7 +269,29 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
               <option value="same-language">{t('Aynı dil', 'Same language')}</option>
               <option value="review">{t('Kontrol edilecekler', 'Needs review')}</option>
             </select>
-            <Copy text={joinTakes(shown)} label={t('Görünenleri kopyala', 'Copy shown')} />
+          </>
+        )}
+      </div>
+      {!save && (
+        <p className="banner">
+          {t(
+            'Geçmiş kapalı. Yeni metinler kaydedilmez.',
+            'History is off. New transcripts will not be stored.',
+          )}
+        </p>
+      )}
+      {entries.length > 0 && (
+        <>
+          <div className="row between wrap">
+            <p className="meta">
+              {count} · {totalWords.toLocaleString(uiLanguage)}{' '}
+              {t('kelime', totalWords === 1 ? 'word' : 'words')} ·{' '}
+              {duration.toLocaleString(uiLanguage, { maximumFractionDigits: 1 })} {t('dk', 'min')}
+            </p>
+            <div className="row">
+              <Copy text={joinTakes(shown)} label={t('Görünenleri kopyala', 'Copy shown')} plain />
+              {erase('all')}
+            </div>
           </div>
           {!shown.length && (
             <p className="empty">{t('Eşleşen kayıt yok.', 'No matching dictations.')}</p>
@@ -163,67 +299,63 @@ export function HistoryList({ entries, save, insert, openStudio, remove, clear }
           {groupByDay(shown, now).map((day) => (
             <Fragment key={day.entries[0].id}>
               <h2 className="day">{dayLabel(day)}</h2>
-              {day.entries.map((e) => (
-                <article className="card" key={e.id}>
-                  <div className="row between meta">
-                    <span className="row">
-                      <span className="badge">
-                        {modeLabel({ ...e, uiLanguage, sameLanguageSource: e.spokenLanguage })}
-                      </span>
-                      {e.needsReview && (
-                        <span className="badge review">{t('Kontrol edin', 'Review')}</span>
-                      )}
-                    </span>
-                    <time dateTime={e.createdAt}>
+              <div className="takes">
+                {day.entries.map((e) => (
+                  <article className="card" key={e.id}>
+                    <time className="meta" dateTime={e.createdAt}>
                       {new Date(e.createdAt).toLocaleString(uiLanguage, { timeStyle: 'short' })}
                     </time>
-                  </div>
-                  <div className="transcript">{e.finalText}</div>
-                  {e.rawWhisperText !== e.finalText && (
-                    <details>
-                      <summary>{t('İlk çıktı', 'Original output')}</summary>
-                      <p>{e.rawWhisperText}</p>
-                    </details>
-                  )}
-                  <div className="row between wrap">
-                    <span className="meta">
-                      {(e.audioDurationMs / 1000).toLocaleString(uiLanguage, {
-                        maximumFractionDigits: 1,
-                      })}{' '}
-                      {t('sn', 's')} ·{' '}
-                      {e.pasted
-                        ? t('Yapıştırıldı', 'Pasted')
-                        : e.pasteMethod === 'clipboard-only'
-                          ? t('Panoya kopyalandı', 'Copied')
-                          : t('Stüdyo', 'Studio')}
-                    </span>
-                    <div className="row wrap">
+                    <div className="entry">
+                      <div className="transcript">
+                        {e.needsReview && (
+                          <>
+                            <mark>{t('Kontrol edin', 'Review')}</mark>{' '}
+                          </>
+                        )}
+                        {e.finalText}
+                      </div>
+                      <span className="meta">
+                        {modeLabel({ ...e, uiLanguage, sameLanguageSource: e.spokenLanguage })} ·{' '}
+                        {e.pasted
+                          ? t('Yapıştırıldı', 'Pasted')
+                          : e.pasteMethod === 'clipboard-only'
+                            ? t('Panoya kopyalandı', 'Copied')
+                            : t('Karalama', 'Scratchpad')}
+                      </span>
+                      {e.rawWhisperText !== e.finalText && (
+                        <details>
+                          <summary>{t('Söylediğim hâli', 'What I said')}</summary>
+                          <p>{e.rawWhisperText}</p>
+                          <Copy text={e.rawWhisperText} plain />
+                        </details>
+                      )}
+                    </div>
+                    <div className="actions">
                       <button className="flat" onClick={() => add(e)}>
-                        <Icon name={added.has(e.id) ? 'check' : 'add'} />
                         <span aria-live="polite">
                           {added.has(e.id)
                             ? t('Eklendi', 'Added')
-                            : t('İsteme ekle', 'Add to prompt')}
+                            : t('Karalamaya ekle', 'Add to scratchpad')}
                         </span>
                       </button>
-                      <Copy text={e.finalText} />
+                      <Copy text={e.finalText} plain />
                       {erase(e.id)}
                     </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                ))}
+              </div>
             </Fragment>
           ))}
           {addedCount > 0 && (
             <p role="status" className="history-added">
               {t(
-                `${addedCount} kayıt isteme eklendi.`,
+                `${addedCount} kayıt karalamaya eklendi.`,
                 addedCount === 1
-                  ? '1 entry added to the prompt.'
-                  : `${addedCount} entries added to the prompt.`,
+                  ? '1 entry added to the scratchpad.'
+                  : `${addedCount} entries added to the scratchpad.`,
               )}
               <button className="link" onClick={openStudio}>
-                {t('Stüdyoya git', 'Go to Studio')}
+                {t('Karalamayı aç', 'Open Scratchpad')}
               </button>
             </p>
           )}

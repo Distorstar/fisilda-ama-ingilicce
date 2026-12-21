@@ -26,9 +26,9 @@ describe('ReviewNotes', () => {
   });
   it('leads the preview with the first reason or the plain review mark', () => {
     expect(render('en', createElement(ReviewFlag, { notes }))).toBe(
-      '<b>A number or time may differ · </b>',
+      '<mark>A number or time may differ</mark> ',
     );
-    expect(render('tr', createElement(ReviewFlag, {}))).toBe('<b>Kontrol edin · </b>');
-    expect(render('en', createElement(ReviewFlag, { notes: [] }))).toBe('<b>Review · </b>');
+    expect(render('tr', createElement(ReviewFlag, {}))).toBe('<mark>Kontrol edin</mark> ');
+    expect(render('en', createElement(ReviewFlag, { notes: [] }))).toBe('<mark>Review</mark> ');
   });
 });

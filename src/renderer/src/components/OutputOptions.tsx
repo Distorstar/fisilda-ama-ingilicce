@@ -143,8 +143,8 @@ export function EditorOptions({
       <h2>{t('Yerel yapay zekâ', 'Local AI editor')}</h2>
       <p>
         {t(
-          'Stüdyoda veya profilde yapay zekâ ile temizlemeyi seçtiğinizde kullanılır.',
-          'Used when you select AI cleanup in Studio or a profile.',
+          'Komut modunda ve Üslup sayfasında temizlemeyi Orta yaptığınızda kullanılır.',
+          'Used by command mode, and when auto cleanup is set to Medium under Style.',
         )}
       </p>
       <div className="fields">

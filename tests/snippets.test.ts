@@ -24,6 +24,10 @@ describe('snippets', () => {
       'Add https://cal.example/ege here',
     );
   });
+  it('accepts an ending that Whisper set off with an apostrophe', () => {
+    const { held, release } = holdSnippets("Şunu gönder, toplantı link'im yarın.", snippets);
+    expect(release(held)).toBe('Şunu gönder, https://cal.example/ege yarın.');
+  });
   it('does not touch a longer word that contains the trigger', () => {
     expect(holdSnippets('İmzamız hazır.', snippets).held).toBe('İmzamız hazır.');
   });

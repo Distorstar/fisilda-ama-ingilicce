@@ -233,3 +233,97 @@ export async function deliverText(
 
   return result;
 }
+
+/** Presses Enter, or copies the selection, in the application that has the focus. */
+async function tapKey(
+  adapter: UiohookAdapter,
+  key: 'enter' | 'copy',
+  terminal = false,
+): Promise<void> {
+  const server = detectDisplayServer();
+  const enter = key === 'enter';
+  // Ctrl+C stops the running program in a terminal; terminals copy with Shift added.
+  const shifted = !enter && terminal && process.platform !== 'darwin';
+  if (adapter.active && server !== 'wayland') {
+    const modifier = process.platform === 'darwin' ? KEY_CODES.Meta : KEY_CODES.Ctrl;
+    adapter.keyTap(
+      enter ? KEY_CODES.Enter : KEY_CODES.C,
+      enter ? [] : shifted ? [modifier, KEY_CODES.Shift] : [modifier],
+    );
+    return;
+  }
+  const run = (file: string, args: string[]) => execFileAsync(file, args, { timeout: 2500 });
+  if (process.platform === 'darwin') {
+    await run('osascript', [
+      '-e',
+      'tell application "System Events" to ' +
+        (enter ? 'key code 36' : 'keystroke "c" using command down'),
+    ]);
+  } else if (process.platform === 'win32') {
+    const keys = enter ? '{ENTER}' : shifted ? '^+c' : '^c';
+    await run('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-WindowStyle',
+      'Hidden',
+      '-Command',
+      `$wshell = New-Object -ComObject wscript.shell; $wshell.SendKeys('${keys}')`,
+    ]);
+  } else if (server === 'wayland') {
+    try {
+      await run(
+        'wtype',
+        enter
+          ? ['-k', 'Return']
+          : shifted
+            ? ['-M', 'ctrl', '-M', 'shift', '-k', 'c', '-m', 'shift', '-m', 'ctrl']
+            : ['-M', 'ctrl', '-k', 'c', '-m', 'ctrl'],
+      );
+    } catch {
+      await run('ydotool', [
+        'key',
+        ...(enter
+          ? ['28:1', '28:0']
+          : shifted
+            ? ['29:1', '42:1', '46:1', '46:0', '42:0', '29:0']
+            : ['29:1', '46:1', '46:0', '29:0']),
+      ]);
+    }
+  } else {
+    await run('xdotool', [
+      'key',
+      '--clearmodifiers',
+      enter ? 'Return' : shifted ? 'ctrl+shift+c' : 'ctrl+c',
+    ]);
+  }
+}
+
+export async function sendEnter(adapter: UiohookAdapter): Promise<void> {
+  // The pasted text has to arrive first.
+  await delay(120);
+  await tapKey(adapter, 'enter');
+}
+
+/** The text selected in the focused application, read through the clipboard and put back. */
+export async function copySelection(
+  adapter: UiohookAdapter,
+  pasteMethod: AppSettings['pasteMethod'],
+): Promise<string> {
+  const previous = await snapshotClipboard();
+  const untouched = `sozyaz-${Date.now()}`;
+  await clipboard.writeText(untouched);
+  let text = untouched;
+  try {
+    await waitForModifierRelease(adapter);
+    await tapKey(adapter, 'copy', pasteMethod !== 'default');
+    for (let i = 0; i < 15 && text === untouched; i++) {
+      await delay(40);
+      text = await clipboard.readText();
+    }
+  } catch {
+    // Without a way to press keys there is no selection to read.
+  } finally {
+    await restoreClipboard(previous);
+  }
+  return text === untouched ? '' : text;
+}

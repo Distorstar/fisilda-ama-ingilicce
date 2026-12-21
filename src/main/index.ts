@@ -9,7 +9,7 @@ import { boundedText, check, checkPreview, knownModel } from './validation';
 import { isTranslator, needsTranslator } from '../shared/models';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, ipcMain, session } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, screen, session } from 'electron';
 import type { HotkeyAction } from '../shared/hotkeys';
 import {
   DEFAULT_SETTINGS,
@@ -29,8 +29,10 @@ import {
 } from '../shared/types';
 import { HotkeyManager } from './hotkeyManager';
 import { MlService } from './ml/mlService';
-import { deliverText } from './pasteInjector';
-import { getSystemCapabilities, requestOsPermission } from './permissions';
+import { copySelection, deliverText, sendEnter } from './pasteInjector';
+import { pressEnter } from './cleanup/formatting';
+import { wordCount } from '../shared/stats';
+import { detectDisplayServer, getSystemCapabilities, requestOsPermission } from './permissions';
 import { AppStore } from './store';
 import { runUiChecks } from './smokeUi';
 import {
@@ -42,6 +44,7 @@ import {
 import {
   createHudWindow,
   createMainWindow,
+  dockHud,
   hideHud,
   positionAndShowHud,
   rendererUrl,
@@ -118,6 +121,14 @@ function sendToHud(channel: string, data?: unknown): void {
   if (hudWindow && !hudWindow.isDestroyed()) {
     hudWindow.webContents.send(channel, data);
   }
+}
+
+// The bar needs a window that can be placed, which Wayland does not allow.
+function restHud(bar = store.getSettings().bar && !IS_SMOKE_TEST) {
+  if (!hudWindow) return;
+  if (bar && !(process.platform === 'linux' && detectDisplayServer() === 'wayland'))
+    dockHud(hudWindow);
+  else hideHud(hudWindow);
 }
 
 function updateMicrophone(settings = store.getSettings()) {
@@ -197,16 +208,12 @@ function startRecording(
   quick?: QuickKey,
 ): void {
   if (isRecording || isProcessing || recovering) return;
-  if (modelTask === 'download') {
-    refuseStart(
-      t(
-        'Model indiriliyor. Bitince dikte edebilirsiniz.',
-        'A model is downloading. You can dictate when it finishes.',
-      ),
-    );
-    return;
-  }
-  if (modelTask || !hudWindow || hudWindow.isDestroyed() || hudWindow.webContents.isLoading()) {
+  if (
+    modelTask === 'delete' ||
+    !hudWindow ||
+    hudWindow.isDestroyed() ||
+    hudWindow.webContents.isLoading()
+  ) {
     refuseStart(t('Hazırlanıyor, tekrar deneyin.', 'Getting ready. Please try again.'));
     return;
   }
@@ -231,16 +238,32 @@ function startRecording(
       refreshTray();
     }
   });
+  if (quick === 'commandHotkey')
+    void mlService.editorReady(settings).then((ready) => {
+      if (!ready)
+        abortTake(
+          job,
+          t(
+            'Komut modu için bir yapay zekâ düzenleyicisi gerekir. Modeller sekmesinden indirin.',
+            'Command mode needs an AI editor. Download one in Models.',
+          ),
+        );
+    });
   mlService.engine.setRecording(true);
   void mlService.prepareWhisper(settings.whisperModel).then(
     async (present) => {
       if (!present && probe !== 'takes')
         return abortTake(
           job,
-          t(
-            'Konuşma modeli yüklü değil. Modeller sekmesinden indirin.',
-            'No speech model is installed. Download one in Models.',
-          ),
+          modelTask === 'download'
+            ? t(
+                'Model indiriliyor. Bitince dikte edebilirsiniz.',
+                'A model is downloading. You can dictate when it finishes.',
+              )
+            : t(
+                'Konuşma modeli yüklü değil. Modeller sekmesinden indirin.',
+                'No speech model is installed. Download one in Models.',
+              ),
         );
       await job.ready;
       if (recording !== job || probe) return;
@@ -356,7 +379,7 @@ function cancelRecording(): void {
   releaseRecording();
   sendToHud('hud:cancel-recording');
   emitHudState({ phase: 'idle' });
-  if (hudWindow) hideHud(hudWindow);
+  restHud();
   refreshTray();
 }
 
@@ -364,7 +387,7 @@ function scheduleHudHide(delayMs: number): void {
   clearHudTimer();
   hideHudTimer = setTimeout(() => {
     emitHudState({ phase: 'idle' });
-    if (hudWindow) hideHud(hudWindow);
+    restHud();
   }, delayMs);
 }
 
@@ -419,6 +442,8 @@ async function applySettingsPatch(
     }
   }
   mlService.engine.configure(updated);
+  if (patch.theme) nativeTheme.themeSource = updated.theme;
+  if (patch.bar !== undefined && !isRecording && !isProcessing && !hideHudTimer) restHud();
   if (patch.warmMicrophone !== undefined || patch.microphoneDeviceId !== undefined)
     updateMicrophone(updated);
   if (patch.uiLanguage) configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
@@ -483,6 +508,7 @@ function handle(channel: string, callback: Parameters<typeof ipcMain.handle>[1])
       channel === 'hud:report-error' ||
       channel === 'hud:sync' ||
       channel === 'hud:ready' ||
+      channel === 'dictation:start-bar' ||
       channel === 'hud:chunk' ||
       channel === 'hud:levels';
     const both = channel === 'dictation:stop' || channel === 'dictation:cancel';
@@ -532,6 +558,8 @@ function registerIpcHandlers(): void {
     if (store.getSettings().launchAtLogin || store.issue === 'unreadable') await loginItem(false);
     const updated = await store.resetSettings();
     mlService.engine.configure(updated);
+    nativeTheme.themeSource = updated.theme;
+    restHud();
     updateMicrophone(updated);
     configureNativeApplicationMenu(menuCallbacks, updated.uiLanguage);
     hotkeyManager.applySettings(updated);
@@ -614,6 +642,8 @@ function registerIpcHandlers(): void {
     return entries;
   });
 
+  handle('stats:get', () => store.getStats());
+
   handle('system:capabilities', () => buildCapabilitiesPayload());
 
   handle('system:request-permission', async (_, kind: 'microphone' | 'accessibility') => {
@@ -630,6 +660,10 @@ function registerIpcHandlers(): void {
   handle('clipboard:write', async (_, text: string) => {
     check(boundedText(text, 1000000));
     await clipboard.writeText(text);
+  });
+
+  handle('dictation:start-bar', () => {
+    startRecording('hotkey', true, true);
   });
 
   handle('dictation:start-studio', () => {
@@ -730,7 +764,6 @@ function registerIpcHandlers(): void {
           sameLanguageSource: source ? 'turkish' : s.sameLanguageSource,
           cleanupTier: 'off',
           translation: 'direct',
-          snippets: [],
         });
         return segment.rawWhisperText;
       },
@@ -759,11 +792,17 @@ function registerIpcHandlers(): void {
       const pcm = audioSamples(payload.samples);
       await job.ready;
       if (recording !== job) return;
+      if (job.quick === 'commandHotkey') return await finishCommand(job, pcm);
       const settings = job.settings;
       const prefix = await job.stream.finish(pcm);
       if (recording !== job) return;
       const result = await mlService.transcribeAndClean(pcm, settings, prefix);
       if (recording !== job) return;
+      const send =
+        settings.pressEnter && !job.studio
+          ? pressEnter(result.finalText)
+          : { text: result.finalText, enter: false };
+      if (send.text.trim()) result.finalText = send.text;
 
       if (result.empty || !result.finalText.trim()) {
         refreshTray();
@@ -829,8 +868,12 @@ function registerIpcHandlers(): void {
         }
       }
       if (recording !== job) return;
+      if (send.enter && pasteOutcome.pasted && !focusLost)
+        await sendEnter(hotkeyManager.getUiohookAdapter()).catch(() => undefined);
+      if (recording !== job) return;
       const sent = pasteOutcome.method === 'studio-scratchpad' ? result.finalText : outgoing;
       last.sent(sent, !!result.needsReview);
+      recordUsage(result.finalText, pcm);
       let savedEntry: HistoryEntry | undefined;
       let historySaved = true;
       if (settings.saveHistory && store.getSettings().saveHistory) {
@@ -870,7 +913,7 @@ function registerIpcHandlers(): void {
       const wordCount = result.finalText.split(/\s+/).filter(Boolean).length;
       const action =
         pasteOutcome.method === 'studio-scratchpad'
-          ? t('Stüdyoya eklendi', 'Added to Studio')
+          ? t('Karalamaya eklendi', 'Added to Scratchpad')
           : pasteOutcome.pasted
             ? t('Yapıştırıldı', 'Pasted')
             : t('Kopyalandı', 'Copied');
@@ -881,9 +924,9 @@ function registerIpcHandlers(): void {
         phase: 'done',
         source: payload.source,
         message: focusLost
-          ? t('Hedef değişti · Stüdyoda', 'Check target · In Studio')
+          ? t('Hedef değişti · Karalamada', 'Target changed · In Scratchpad')
           : result.needsReview
-            ? t('Stüdyoda kontrol edin', 'Review in Studio')
+            ? t('Karalamada kontrol edin', 'Review in Scratchpad')
             : doneMessage,
         wordCount,
         usedLlm: result.usedLlm,
@@ -936,6 +979,60 @@ function registerIpcHandlers(): void {
       }
     }
   });
+}
+
+function recordUsage(text: string, pcm: Float32Array): void {
+  void store
+    .addUsage(wordCount(text), Math.round(pcm.length / 16))
+    .then((stats) => sendToMain('stats:changed', stats))
+    .catch(() => undefined);
+}
+
+// "Make this shorter": the take is an instruction, the text is whatever is selected.
+async function finishCommand(job: Dictation, pcm: Float32Array): Promise<void> {
+  const say = (phase: 'done' | 'empty' | 'error', message: string) => {
+    refreshTray();
+    emitHudState({ phase, source: job.source, message });
+    scheduleHudHide(phase === 'done' ? 1600 : 3000);
+  };
+  const heard = await mlService.transcribeAndClean(pcm, job.settings);
+  if (recording !== job) return;
+  const instruction = heard.finalText.trim();
+  if (!instruction) return say('empty', t('Konuşma algılanmadı', 'No speech detected'));
+  const adapter = hotkeyManager.getUiohookAdapter();
+  const active = () => recording === job && !mainWindow?.isFocused();
+  if (job.studio || !(await job.stillFocused(foregroundApp)) || !active())
+    return say(
+      'error',
+      t(
+        'Düzenlenecek metni başka bir uygulamada seçin.',
+        'Select the text to edit in another app.',
+      ),
+    );
+  const selection = await copySelection(adapter, job.settings.pasteMethod);
+  if (recording !== job) return;
+  let text = '';
+  try {
+    text = await mlService.runCommand(instruction, selection.slice(0, 8000), job.settings);
+  } catch {
+    // Reported below.
+  }
+  if (recording !== job) return;
+  if (!text)
+    return say(
+      'error',
+      t('Yapay zekâ düzenleyicisi yanıt vermedi.', 'The AI editor did not answer.'),
+    );
+  const outcome = await deliverText(
+    text,
+    { ...job.settings, autoPaste: true },
+    adapter,
+    active,
+    () => job.stillFocused(foregroundApp),
+  );
+  if (recording !== job) return;
+  last.sent(text, false);
+  say('done', outcome.pasted ? t('Uygulandı', 'Applied') : t('Kopyalandı', 'Copied'));
 }
 
 function configureMediaPermissions(): void {
@@ -999,18 +1096,14 @@ async function lifecycleCheck(modelReady: boolean): Promise<void> {
   probe = 'model';
   updateMicrophone();
 
-  modelTask = 'download';
+  modelTask = 'delete';
   startRecording('hotkey', false);
   if (!hud.isVisible()) fail('refused start: HUD hidden');
   if (
     last()?.phase !== 'error' ||
-    last()?.message !==
-      t(
-        'Model indiriliyor. Bitince dikte edebilirsiniz.',
-        'A model is downloading. You can dictate when it finishes.',
-      )
+    last()?.message !== t('Hazırlanıyor, tekrar deneyin.', 'Getting ready. Please try again.')
   )
-    fail('refused start: no download message');
+    fail('refused start: no message');
   if (isRecording) fail('refused start: recording');
   modelTask = null;
   if (!(await until(() => last()?.phase === 'idle' && !hud.isVisible(), 3000)))
@@ -1129,6 +1222,11 @@ async function runSmokeTest(): Promise<void> {
       timeout = setTimeout(expire, 180000);
     }
     await lifecycleCheck(!!activeWhisper?.downloaded);
+    restHud(true);
+    const [barWidth, barHeight] = hudWindow.getSize();
+    if (!hudWindow.isVisible() || barWidth > 120 || barHeight > 60)
+      throw new Error(`Idle bar covers the screen: ${barWidth}x${barHeight}`);
+    restHud(false);
     await runUiChecks(mainWindow);
     clearTimeout(timeout);
     process.stdout.write('SOZYAZ_SMOKE_TEST_OK\n');
@@ -1156,7 +1254,7 @@ async function quickAction(action: QuickKey) {
   const active = () => !isQuitting && !mainWindow?.isFocused() && last.text === text;
   let message = t('Son dikte yok', 'No recent dictation');
   try {
-    if (last.needsReview && text) message = t('Stüdyoda kontrol edin', 'Review in Studio');
+    if (last.needsReview && text) message = t('Karalamada kontrol edin', 'Review in Scratchpad');
     else if (text) {
       message = t('Hedefi kontrol edin', 'Check the target');
       const job = new Dictation(
@@ -1235,6 +1333,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const initialSettings = store.getSettings();
+  nativeTheme.themeSource = initialSettings.theme;
   mlService.engine.configure(initialSettings);
   hotkeyManager = new HotkeyManager(initialSettings);
   hotkeyManager.on('quick', quickAction);
@@ -1315,6 +1414,10 @@ async function bootstrap(): Promise<void> {
   });
 
   if (!IS_SMOKE_TEST) {
+    const idle = () => !isRecording && !isProcessing && !hideHudTimer;
+    hudWindow.webContents.once('did-finish-load', () => idle() && restHud());
+    for (const change of ['display-added', 'display-removed', 'display-metrics-changed'] as const)
+      screen.on(change as 'display-added', () => idle() && restHud());
     appTray.init({
       settings: effectiveSettings(initialSettings),
       phase: 'idle',

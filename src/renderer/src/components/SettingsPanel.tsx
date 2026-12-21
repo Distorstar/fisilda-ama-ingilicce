@@ -1,12 +1,11 @@
 import { EditorOptions, OutputOptions } from './OutputOptions';
-import { Icon, useText } from './Ui';
+import { useText } from './Ui';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   acceleratorsConflict,
   formatAcceleratorForDisplay,
   parseAccelerator,
 } from '../../../shared/hotkeys';
-import { termKey } from '../../../shared/text';
 import {
   QUICK_KEYS,
   type QuickKey,
@@ -131,8 +130,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     stopMicTest();
     setCapturingTarget(null);
   }, [panel]);
-  const [heard, setHeard] = useState('');
-  const [written, setWritten] = useState('');
   const [micError, setMicError] = useState(false);
   const micSession = useRef(0);
   const platform: NodeJS.Platform = capabilities?.platform ?? 'linux';
@@ -386,7 +383,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       | 'incremental'
       | 'sounds'
       | 'warmMicrophone'
-      | 'technical'
+      | 'bar'
+      | 'pressEnter'
       | 'startHidden'
       | 'launchAtLogin'
       | 'voiceDetection',
@@ -416,11 +414,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     await window.sozyaz.requestPermissions(kind);
     await onRefreshCapabilities();
   };
-  const canAdd =
-    !!heard.trim() &&
-    !!written.trim() &&
-    settings.terms.length < 100 &&
-    !settings.terms.some((term) => termKey(term.heard) === termKey(heard.trim()));
   return (
     <>
       <header>
@@ -553,6 +546,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             t('Türkçeden İngilizceye çevir', 'Translate Turkish to English'),
           )}
           {shortcut('promptHotkey', t('İngilizce yapay zekâ istemi', 'Structured English prompt'))}
+          {shortcut('commandHotkey', t('Komut modu', 'Command mode'))}
+          <p>
+            {t(
+              'Bir metin seçip bu kısayola basın ve ne yapılacağını söyleyin: “bunu kısalt”, “daha resmi yaz”, “İngilizceye çevir”. Yapay zekâ düzenleyicisi gerekir; en iyi sonuç Ollama veya LM Studio ile alınır.',
+              'Select some text, press this shortcut and say what to do: “make this shorter”, “more formal”, “translate to English”. Needs an AI editor; Ollama or LM Studio gives the best results.',
+            )}
+          </p>
           {shortcut(
             'recoverHotkey',
             t('Son dikteyi tekrar yapıştır', 'Paste last dictation again'),
@@ -577,8 +577,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             <h2>{t('Genel yazım ve yapıştırma', 'Global writing and paste settings')}</h2>
             <p>
               {t(
-                'Uygulamaya özel değişiklikler için Profiller bölümünü kullanın.',
-                'Use Profiles to override these settings for individual apps.',
+                'Uygulamaya özel değişiklikler için Üslup sayfasını kullanın.',
+                'Use the Style page to override these settings for individual apps.',
               )}
             </p>
             <OutputOptions
@@ -588,74 +588,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               change={(p) => void onUpdateSettings(p)}
               restore={settings.restoreClipboard}
             />
-          </section>
-          <section className="card">
-            <h2>
-              {t('Kişisel sözlük', 'Personal glossary')} <small>{settings.terms.length}/100</small>
-            </h2>
-            <p>
-              {t(
-                'Çeviri veya dikte sonucunda sıkça yanlış yazılan ifadeleri otomatik düzeltin.',
-                'Automatically correct words that often come out wrong after translation or dictation.',
-              )}
-            </p>
-            {toggle(
-              'technical',
-              t('Teknik terimleri tanı', 'Recognize technical terms'),
-              t(
-                'Supabase, PostgreSQL, Next.js ve benzer adları düzeltir. Önce Türkçe modunda çeviriden önce uygulanır.',
-                'Correct names like Supabase, PostgreSQL and Next.js before translation in Turkish-first mode.',
-              ),
-            )}
-            <form
-              className="row"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!canAdd) return;
-                await onUpdateSettings({
-                  terms: [...settings.terms, { heard: heard.trim(), written: written.trim() }],
-                });
-                setHeard('');
-                setWritten('');
-              }}
-            >
-              <input
-                maxLength={80}
-                aria-label={t('Algılanan ifade', 'Recognized phrase')}
-                value={heard}
-                placeholder="super base"
-                onChange={(e) => setHeard(e.target.value)}
-              />
-              <Icon name="arrow" />
-              <input
-                maxLength={160}
-                aria-label={t('Doğru yazım', 'Correct spelling')}
-                value={written}
-                placeholder="Supabase"
-                onChange={(e) => setWritten(e.target.value)}
-              />
-              <button className="btn primary" disabled={!canAdd}>
-                {t('Ekle', 'Add')}
-              </button>
-            </form>
-            {settings.terms.map((term) => (
-              <div className="row term" key={term.heard}>
-                <span>{term.heard}</span>
-                <Icon name="arrow" />
-                <span>{term.written}</span>
-                <button
-                  className="flat red"
-                  aria-label={t('Sil', 'Delete') + ' ' + term.heard}
-                  onClick={() =>
-                    void onUpdateSettings({
-                      terms: settings.terms.filter((other) => other !== term),
-                    })
-                  }
-                >
-                  <Icon name="trash" />
-                </button>
-              </div>
-            ))}
           </section>
         </>
       )}
@@ -762,7 +694,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 <select
                   disabled={busy}
                   value={settings.idleMinutes}
-                  onChange={(e) => void onUpdateSettings({ idleMinutes: Number(e.target.value) })}
+                  onChange={(e) =>
+                    void onUpdateSettings({
+                      idleMinutes: Number(e.target.value),
+                    })
+                  }
                 >
                   {[1, 5, 15, 30].map((n) => (
                     <option key={n} value={n}>
@@ -787,6 +723,38 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       {panel === 'privacy' && (
         <>
           <section className="card">
+            <h2>{t('Görünüm', 'Appearance')}</h2>
+            <div className="setting">
+              <span>{t('Tema', 'Theme')}</span>
+              <div className="segmented" role="group" aria-label={t('Tema', 'Theme')}>
+                {(
+                  [
+                    ['system', t('Sistem', 'System')],
+                    ['light', t('Açık', 'Light')],
+                    ['dark', t('Koyu', 'Dark')],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    aria-pressed={settings.theme === id}
+                    onClick={() => void onUpdateSettings({ theme: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {capabilities?.displayServer !== 'wayland' &&
+              toggle(
+                'bar',
+                t('Ekranın altındaki çubuk', 'Bar at the bottom of the screen'),
+                t(
+                  'Dikte etmediğinizde küçük bir çizgi olarak durur. Tıklayınca kayıt başlar.',
+                  'Rests as a thin line between dictations. Click it to start one.',
+                ),
+              )}
+          </section>
+          <section className="card">
             <h2>{t('Başlangıç', 'Startup')}</h2>
             {toggle(
               'launchAtLogin',
@@ -802,8 +770,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               'startHidden',
               t('Arka planda başlat', 'Start in the background'),
               t(
-                'Stüdyoyu açmak için tepsi simgesine tıklayın.',
-                'Click the tray icon to open Studio.',
+                'Pencereyi açmak için tepsi simgesine tıklayın.',
+                'Click the tray icon to open the window.',
               ),
             )}
           </section>
@@ -815,6 +783,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               t(
                 'Kısayolla başlatılan dikteyi odaktaki uygulamaya yapıştırır. Kapalıysa yalnızca panoya kopyalar.',
                 'Paste shortcut dictations into the focused app. When off, only copy them to the clipboard.',
+              ),
+            )}
+            {toggle(
+              'pressEnter',
+              t('“Enter’a bas” deyince gönder', 'Send with “press enter”'),
+              t(
+                'Dikteyi “enter’a bas” diyerek bitirirseniz metin yapıştırılır ve Enter’a basılır.',
+                'End a dictation with “press enter” and the text is pasted and sent.',
               ),
             )}
             {toggle(

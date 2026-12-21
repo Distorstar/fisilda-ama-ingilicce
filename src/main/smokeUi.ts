@@ -149,9 +149,30 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
 
   // Puts the developer's own settings back even when a step below fails.
   const saved = await run<string>(
-    `window.sozyaz.getSettings().then(({ profiles, profileId, tone, instructions }) => JSON.stringify({ profiles, profileId, tone, instructions }))`,
+    `window.sozyaz.getSettings().then(({ profiles, profileId, tone, instructions, terms, snippets }) => JSON.stringify({ profiles, profileId, tone, instructions, terms, snippets }))`,
   );
   try {
+    await tab('dictionary');
+    await click('header .btn.primary');
+    await set('#word-written', 'Sınama Sözcüğü');
+    await expect('dictionary: missing add button', `__ui.press(['Sözcüğü ekle', 'Add word'])`);
+    await expect(
+      'dictionary: word not stored',
+      `window.sozyaz.getSettings().then((s) => s.terms.some((t) => t.heard === 'Sınama Sözcüğü' && t.written === t.heard))`,
+    );
+    await expect(
+      'dictionary: word not listed',
+      `[...document.querySelectorAll('.word')].some((el) => el.textContent.includes('Sınama Sözcüğü'))`,
+    );
+    await tab('snippets');
+    await click('header .btn.primary');
+    await set('#snippet-trigger', 'sınama imzam');
+    await set('#snippet-text', 'Sevgiler, Sınama');
+    await expect('snippets: missing add button', `__ui.press(['Kısa metni ekle', 'Add snippet'])`);
+    await expect(
+      'snippets: not stored',
+      `window.sozyaz.getSettings().then((s) => s.snippets.some((x) => x.trigger === 'sınama imzam' && x.text === 'Sevgiler, Sınama'))`,
+    );
     const profileId = await run<string>(
       `window.sozyaz.getSettings().then(async (s) => {
         const id = crypto.randomUUID();
@@ -228,8 +249,8 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
       `__ui.set('.instructions textarea', 'Kısa yaz.') && window.dispatchEvent(new KeyboardEvent('keydown', { ctrlKey: true, code: 'Digit1', key: '1', bubbles: true }))`,
     );
     await expect(
-      'instructions: Ctrl+1 did not open Studio',
-      `!!document.querySelector('#nav-dictate[aria-current="page"]')`,
+      'instructions: Ctrl+1 did not open Home',
+      `!!document.querySelector('#nav-history[aria-current="page"]')`,
     );
     await sleep(800);
     await expect(
@@ -380,7 +401,10 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
     `document.querySelector('article.card').getBoundingClientRect().top`,
   );
   for (let i = 0; i < takes.length; i++)
-    await expect('history: missing add button', `__ui.press(['İsteme ekle', 'Add to prompt'])`);
+    await expect(
+      'history: missing add button',
+      `__ui.press(['Karalamaya ekle', 'Add to scratchpad'])`,
+    );
   await expect(
     'history: no added notice',
     `!!document.querySelector('.history-added[role="status"]')`,
@@ -392,7 +416,10 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
     ) > 0.5
   )
     throw new Error('history: added notice moved the entries');
-  await expect('history: missing Go to Studio', `__ui.press(['Stüdyoya git', 'Go to Studio'])`);
+  await expect(
+    'history: missing Open Scratchpad',
+    `__ui.press(['Karalamayı aç', 'Open Scratchpad'])`,
+  );
   await expect(
     'scratchpad: entries added from History are out of sight',
     `(() => { const el = document.querySelector('#scratchpad-editor'); const box = el?.getBoundingClientRect(); const main = document.querySelector('main')?.getBoundingClientRect(); return !!el && !!box && !!main && el.value.endsWith(${JSON.stringify(takes[1])}) && el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 2 && box.bottom > main.top && box.bottom <= main.bottom + 1; })()`,
@@ -412,7 +439,7 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
   );
   await expect(
     'history: missing add button further down the list',
-    `[...${card}.querySelectorAll('button')].some((b) => ['İsteme ekle', 'Add to prompt'].includes(b.textContent) && (b.click(), true))`,
+    `[...${card}.querySelectorAll('button')].some((b) => ['Karalamaya ekle', 'Add to scratchpad'].includes(b.textContent) && (b.click(), true))`,
   );
   await expect(
     'history: added notice out of sight further down the list',
@@ -422,10 +449,7 @@ export async function runUiChecks(win: BrowserWindow): Promise<void> {
     throw new Error('history: added notice moved the entries further down the list');
   if (issue === 'unreadable') {
     await tab('settings');
-    await expect(
-      'missing restore defaults',
-      `__ui.press(['Varsayılana dön', 'Restore defaults'])`,
-    );
+    await expect('missing restore defaults', `__ui.press(['Varsayılana dön', 'Restore defaults'])`);
     await expect(
       'missing reset confirmation',
       `__ui.press(['Ayarları ve sözlüğü sıfırla', 'Reset settings and glossary'])`,

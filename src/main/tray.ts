@@ -39,58 +39,34 @@ function pngChunk(type: string, data: Buffer): Buffer {
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
 
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
 /**
- * Generates a crisp 32x32 PNG waveform capsule icon in pure TypeScript without external binary assets.
+ * Draws the 32x32 tray icon: the ö of the wordmark on an ink tile. The tile turns red while
+ * recording, because the dots alone are too small to read at tray size.
  */
 export function createAppIconImage(activeRecording = false): NativeImage {
   const size = 32;
   const raw = Buffer.alloc((size * 4 + 1) * size);
-
-  const bgR = activeRecording ? 200 : 22;
-  const bgG = activeRecording ? 65 : 26;
-  const bgB = activeRecording ? 82 : 32;
-
-  const fgR = activeRecording ? 255 : 130;
-  const fgG = activeRecording ? 255 : 234;
-  const fgB = activeRecording ? 255 : 208;
-
-  const bars = [
-    { x0: 7, x1: 9, y0: 13, y1: 19 },
-    { x0: 11, x1: 13, y0: 9, y1: 23 },
-    { x0: 15, x1: 17, y0: 6, y1: 26 },
-    { x0: 19, x1: 21, y0: 10, y1: 22 },
-    { x0: 23, x1: 25, y0: 13, y1: 19 },
-  ];
+  const tile = activeRecording ? [229, 72, 77] : [27, 26, 23];
+  const dots = activeRecording ? [255, 255, 255] : [255, 120, 122];
+  const oval = (x: number, y: number, rx: number, ry: number) =>
+    clamp01(0.5 - (Math.hypot((x - 15.5) / rx, (y - 19.5) / ry) - 1) * Math.min(rx, ry));
 
   for (let y = 0; y < size; y++) {
     const rowStart = y * (size * 4 + 1);
     raw[rowStart] = 0; // filter byte
     for (let x = 0; x < size; x++) {
-      const dx = x - 15.5;
-      const dy = y - 15.5;
-      const dist = Math.sqrt(dx * dx + dy * dy);
       const idx = rowStart + 1 + x * 4;
-
-      if (dist > 14.5) {
-        raw[idx] = 0;
-        raw[idx + 1] = 0;
-        raw[idx + 2] = 0;
-        raw[idx + 3] = 0;
-        continue;
-      }
-
-      const inBar = bars.some((b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1);
-      if (inBar) {
-        raw[idx] = fgR;
-        raw[idx + 1] = fgG;
-        raw[idx + 2] = fgB;
-        raw[idx + 3] = 255;
-      } else {
-        raw[idx] = bgR;
-        raw[idx + 1] = bgG;
-        raw[idx + 2] = bgB;
-        raw[idx + 3] = 255;
-      }
+      const cornerX = Math.max(Math.abs(x - 15.5) - 11, 0);
+      const cornerY = Math.max(Math.abs(y - 15.5) - 11, 0);
+      const ring = oval(x, y, 9, 8.5) * (1 - oval(x, y, 4, 4));
+      const dot = clamp01(3 - Math.hypot(Math.abs(x - 15.5) - 4.5, y - 6));
+      for (let c = 0; c < 3; c++)
+        raw[idx + c] = Math.round(
+          tile[c] * (1 - ring) * (1 - dot) + 255 * ring * (1 - dot) + dots[c] * dot,
+        );
+      raw[idx + 3] = Math.round(clamp01(5 - Math.hypot(cornerX, cornerY)) * 255);
     }
   }
 
@@ -220,29 +196,29 @@ export function configureNativeApplicationMenu(
       label: t('Görünüm', 'View'),
       submenu: [
         {
-          label: t('Dikte Stüdyosu', 'Dictation Studio'),
+          label: t('Ana Sayfa', 'Home'),
           accelerator: 'CmdOrCtrl+1',
-          click: () => callbacks.onShowStudio('dictate'),
-        },
-        {
-          label: t('Geçmiş', 'History'),
-          accelerator: 'CmdOrCtrl+2',
           click: () => callbacks.onShowStudio('history'),
         },
         {
-          label: t('Yerel Modeller', 'Local Models'),
+          label: t('Sözlük', 'Dictionary'),
+          accelerator: 'CmdOrCtrl+2',
+          click: () => callbacks.onShowStudio('dictionary'),
+        },
+        {
+          label: t('Kısa Metinler', 'Snippets'),
           accelerator: 'CmdOrCtrl+3',
-          click: () => callbacks.onShowStudio('models'),
+          click: () => callbacks.onShowStudio('snippets'),
         },
         {
-          label: t('Kısayollar ve Sistem', 'Shortcuts and System'),
+          label: t('Üslup', 'Style'),
           accelerator: 'CmdOrCtrl+4',
-          click: () => callbacks.onShowStudio('settings'),
+          click: () => callbacks.onShowStudio('profiles'),
         },
         {
-          label: t('Profiller', 'Profiles'),
+          label: t('Karalama', 'Scratchpad'),
           accelerator: 'CmdOrCtrl+5',
-          click: () => callbacks.onShowStudio('profiles'),
+          click: () => callbacks.onShowStudio('dictate'),
         },
       ],
     },
@@ -301,7 +277,10 @@ export class AppTray {
     );
 
     try {
-      const icon = createAppIconImage(isListening).resize({ width: 18, height: 18 });
+      const icon = createAppIconImage(isListening).resize({
+        width: 18,
+        height: 18,
+      });
       this.tray.setImage(icon);
       this.tray.setToolTip(
         isListening
@@ -449,7 +428,7 @@ export class AppTray {
       },
       { type: 'separator' },
       {
-        label: t('Dikte Stüdyosunu Aç', 'Open Dictation Studio'),
+        label: t('Karalamayı Aç', 'Open Scratchpad'),
         click: () => this.callbacks.onShowStudio('dictate'),
       },
       {
