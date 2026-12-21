@@ -9,55 +9,135 @@ const CURRENT_SCHEMA_VERSION = 2;
 const LEGACY_V1_HOTKEY = 'CommandOrControl+Shift+Space';
 const LEGACY_V1_MODE_HOTKEY = 'CommandOrControl+Shift+M';
 
+const READ_RETRIES = 3;
+const READ_RETRY_MS = 150;
+
 interface PersistedSettingsFile extends Partial<AppSettings> {
   _schemaVersion?: number;
 }
 
+export type SettingsIssue = 'corrupt' | 'unreadable' | 'partial';
+
+// After an unreadable or corrupt file the user's history preference is unknown,
+// and history is the only default that writes spoken content to disk.
+const FAIL_CLOSED: AppSettings = { ...DEFAULT_SETTINGS, saveHistory: false };
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export class AppStore {
+  private readonly dataDir: string;
   private readonly settingsPath: string;
+  private readonly corruptPath: string;
   private readonly historyPath: string;
   private settings: AppSettings = { ...DEFAULT_SETTINGS };
   private history: HistoryEntry[] = [];
   private loaded = false;
   private writeQueue: Promise<void> = Promise.resolve();
   private writeSeq = 0;
+  private settingsIssue: SettingsIssue | undefined;
+  private backupBeforeWrite = false;
 
   constructor(userDataDir: string) {
+    this.dataDir = userDataDir;
     this.settingsPath = path.join(userDataDir, 'settings.json');
+    this.corruptPath = path.join(userDataDir, 'settings.json.corrupt');
     this.historyPath = path.join(userDataDir, 'history.json');
+  }
+
+  public get issue(): SettingsIssue | undefined {
+    return this.settingsIssue;
+  }
+
+  private async readSettingsFile(): Promise<string | undefined> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fs.readFile(this.settingsPath, 'utf-8');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+        if (attempt >= READ_RETRIES) throw error;
+        await delay(READ_RETRY_MS);
+      }
+    }
+  }
+
+  private async sweepTemp(base: 'settings.json' | 'history.json'): Promise<void> {
+    try {
+      const names = await fs.readdir(this.dataDir);
+      await Promise.all(
+        names
+          .filter((name) => name.startsWith(`${base}.tmp-`))
+          .map((name) =>
+            fs.rm(path.join(this.dataDir, name), { force: true }).catch(() => undefined),
+          ),
+      );
+    } catch {
+      // Best effort: the next load or clear tries again.
+    }
+  }
+
+  private async persistDuringLoad(): Promise<void> {
+    await this.persistSettings(this.settings).catch(() => undefined);
   }
 
   public async load(): Promise<void> {
     if (this.loaded) return;
 
-    await fs.mkdir(path.dirname(this.settingsPath), { recursive: true });
+    await fs.mkdir(this.dataDir, { recursive: true }).catch(() => undefined);
+    await Promise.all([this.sweepTemp('settings.json'), this.sweepTemp('history.json')]);
 
+    let raw: string | undefined;
     try {
-      const raw = await fs.readFile(this.settingsPath, 'utf-8');
-      const parsed = JSON.parse(raw) as PersistedSettingsFile;
-      const version = parsed._schemaVersion ?? 1;
-      const { _schemaVersion: _ignored, ...cleanSettings } = parsed;
-
-      let merged = readSettings(cleanSettings, DEFAULT_SETTINGS, false);
-      let needsMigrationWrite = false;
-
-      if (version < CURRENT_SCHEMA_VERSION) {
-        if (merged.hotkey === LEGACY_V1_HOTKEY) {
-          merged = { ...merged, hotkey: DEFAULT_SETTINGS.hotkey };
-        }
-        if (merged.modeSwitchHotkey === LEGACY_V1_MODE_HOTKEY) {
-          merged = { ...merged, modeSwitchHotkey: DEFAULT_SETTINGS.modeSwitchHotkey };
-        }
-        needsMigrationWrite = true;
-      }
-
-      this.settings = merged;
-      if (needsMigrationWrite) {
-        await this.persistSettings(this.settings);
-      }
+      raw = await this.readSettingsFile();
     } catch {
-      this.settings = { ...DEFAULT_SETTINGS };
-      await this.persistSettings(this.settings);
+      this.settingsIssue = 'unreadable';
+      this.backupBeforeWrite = true;
+      this.settings = { ...FAIL_CLOSED };
+    }
+
+    if (raw === undefined && !this.settingsIssue) {
+      // A backup without settings.json means an earlier recovery write failed,
+      // so this is not a fresh install.
+      const recovering = await fs.access(this.corruptPath).then(
+        () => true,
+        () => false,
+      );
+      if (recovering) this.settingsIssue = 'corrupt';
+      this.settings = recovering ? { ...FAIL_CLOSED } : { ...DEFAULT_SETTINGS };
+      await this.persistDuringLoad();
+    } else if (raw !== undefined) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        parsed = undefined;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+        this.settingsIssue = 'corrupt';
+        this.settings = { ...FAIL_CLOSED };
+        await this.persistDuringLoad();
+      } else {
+        const { _schemaVersion: version = 1, ...cleanSettings } = parsed as PersistedSettingsFile;
+        const out: { repaired?: boolean } = {};
+        let merged = readSettings(cleanSettings, DEFAULT_SETTINGS, false, out);
+        if (out.repaired) {
+          this.settingsIssue = 'partial';
+          await fs.copyFile(this.settingsPath, this.corruptPath).catch(() => undefined);
+        }
+
+        if (version < CURRENT_SCHEMA_VERSION) {
+          if (merged.hotkey === LEGACY_V1_HOTKEY) {
+            merged = { ...merged, hotkey: DEFAULT_SETTINGS.hotkey };
+          }
+          if (merged.modeSwitchHotkey === LEGACY_V1_MODE_HOTKEY) {
+            merged = { ...merged, modeSwitchHotkey: DEFAULT_SETTINGS.modeSwitchHotkey };
+          }
+          this.settings = merged;
+          await this.persistDuringLoad();
+        } else {
+          this.settings = merged;
+        }
+      }
     }
 
     try {
@@ -89,7 +169,13 @@ export class AppStore {
     const tmpPath = `${targetPath}.tmp-${process.pid}-${Date.now()}-${seq}`;
     await fs.mkdir(path.dirname(targetPath), { recursive: true });
     try {
-      await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+      const handle = await fs.open(tmpPath, 'wx', 0o600);
+      try {
+        await handle.writeFile(JSON.stringify(data, null, 2));
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
       await fs.rename(tmpPath, targetPath);
     } finally {
       await fs.rm(tmpPath, { force: true }).catch(() => undefined);
@@ -101,7 +187,11 @@ export class AppStore {
   }
 
   private async persistSettings(next: AppSettings): Promise<AppSettings> {
+    if (this.backupBeforeWrite) {
+      await fs.rename(this.settingsPath, this.corruptPath).catch(() => undefined);
+    }
     await this.atomicWrite(this.settingsPath, { ...next, _schemaVersion: CURRENT_SCHEMA_VERSION });
+    this.backupBeforeWrite = false;
     this.settings = next;
     return this.getSettings();
   }
@@ -122,12 +212,14 @@ export class AppStore {
 
   private async changeHistory(
     change: (entries: HistoryEntry[]) => HistoryEntry[],
+    after?: () => Promise<void>,
   ): Promise<HistoryEntry[]> {
     await this.load();
     return this.enqueue(async () => {
       const next = change(this.history);
       await this.atomicWrite(this.historyPath, next);
       this.history = next;
+      await after?.();
       return this.getHistory();
     });
   }
@@ -141,6 +233,9 @@ export class AppStore {
   }
 
   public clearHistory() {
-    return this.changeHistory(() => []);
+    return this.changeHistory(
+      () => [],
+      () => this.sweepTemp('history.json'),
+    );
   }
 }

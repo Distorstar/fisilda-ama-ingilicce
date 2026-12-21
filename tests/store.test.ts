@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppStore } from '../src/main/store';
+import { profileSettings } from '../src/shared/profiles';
 import { DEFAULT_SETTINGS } from '../src/shared/types';
 
 const tempDirs: string[] = [];
@@ -14,6 +15,7 @@ async function makeTempDir(): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!;
     await fs.rm(dir, { recursive: true, force: true });
@@ -136,4 +138,181 @@ it('does not retain failed writes and still accepts later changes', async () => 
   await fs.rmdir(file);
   await store.updateSettings({ autoPaste: false });
   expect(store.getSettings().autoPaste).toBe(false);
+});
+
+describe('Settings recovery', () => {
+  it.each([
+    ['truncated JSON', '{"saveHistory": false, "autoPa'],
+    ['an empty file', ''],
+    ['null', 'null'],
+    ['trailing-comma JSON', '{"saveHistory": false,}'],
+  ])('backs up %s and keeps history off', async (_name, bytes) => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.writeFile(file, bytes);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+    expect(store.getSettings().saveHistory).toBe(false);
+    expect(store.issue).toBe('corrupt');
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).saveHistory).toBe(false);
+  });
+
+  it('retries a transient read error without touching the file', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    const terms = [{ heard: 'super base', written: 'Supabase' }];
+    const bytes = JSON.stringify({
+      _schemaVersion: 2,
+      saveHistory: false,
+      autoPaste: false,
+      terms,
+    });
+    await fs.writeFile(file, bytes);
+    vi.spyOn(fs, 'readFile').mockRejectedValueOnce(
+      Object.assign(new Error('busy'), { code: 'EBUSY' }),
+    );
+    const store = new AppStore(dir);
+    await store.load();
+    expect(await fs.readFile(file, 'utf-8')).toBe(bytes);
+    expect(store.getSettings()).toMatchObject({ saveHistory: false, autoPaste: false, terms });
+    expect(store.issue).toBeUndefined();
+  });
+
+  it('starts with history off when the settings file cannot be read', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.mkdir(file);
+    const store = new AppStore(dir);
+    await expect(store.load()).resolves.toBeUndefined();
+    expect(store.issue).toBe('unreadable');
+    expect(store.getSettings().saveHistory).toBe(false);
+    expect((await fs.stat(file)).isDirectory()).toBe(true);
+    await store.updateSettings({ autoPaste: false });
+    expect((await fs.stat(file + '.corrupt')).isDirectory()).toBe(true);
+    expect(JSON.parse(await fs.readFile(file, 'utf-8'))).toMatchObject({
+      saveHistory: false,
+      autoPaste: false,
+    });
+  });
+
+  it('keeps history off on the next launch when the recovery write fails', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    await fs.writeFile(file, '{"saveHistory": false, "autoPa');
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(
+      Object.assign(new Error('no space'), { code: 'ENOSPC' }),
+    );
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.issue).toBe('corrupt');
+    expect(await fs.readdir(dir)).toEqual(['settings.json.corrupt']);
+    vi.restoreAllMocks();
+
+    const next = new AppStore(dir);
+    await next.load();
+    expect(next.getSettings().saveHistory).toBe(false);
+    expect(next.issue).toBe('corrupt');
+    expect(JSON.parse(await fs.readFile(file, 'utf-8')).saveHistory).toBe(false);
+  });
+
+  it('keeps history off on the next launch when the first write after a read error fails', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    const bytes = JSON.stringify({ _schemaVersion: 2, saveHistory: false });
+    await fs.writeFile(file, bytes);
+    const busy = Object.assign(new Error('busy'), { code: 'EBUSY' });
+    vi.spyOn(fs, 'readFile')
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.issue).toBe('unreadable');
+    vi.spyOn(fs, 'open').mockRejectedValueOnce(
+      Object.assign(new Error('no space'), { code: 'ENOSPC' }),
+    );
+    await expect(store.updateSettings({ uiLanguage: 'en' })).rejects.toThrow();
+    vi.restoreAllMocks();
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+
+    const next = new AppStore(dir);
+    await next.load();
+    expect(next.getSettings().saveHistory).toBe(false);
+    expect(next.issue).toBe('corrupt');
+  });
+
+  it('uses plain defaults on a fresh install', async () => {
+    const dir = await makeTempDir();
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.getSettings().saveHistory).toBe(true);
+    expect(store.issue).toBeUndefined();
+    await expect(fs.access(path.join(dir, 'settings.json.corrupt'))).rejects.toThrow();
+  });
+
+  it('salvages valid profiles and backs up the original file', async () => {
+    const dir = await makeTempDir();
+    const file = path.join(dir, 'settings.json');
+    const ai = {
+      ...profileSettings(DEFAULT_SETTINGS),
+      id: 'ai',
+      name: 'AI',
+      program: 'ChatGPT',
+      skipHistory: true,
+    };
+    const mail = { ...ai, id: 'mail', name: 'Mail', program: 'Mail' };
+    const bytes = JSON.stringify({
+      _schemaVersion: 2,
+      profileId: 'mail',
+      profiles: [
+        ai,
+        { ...mail, color: 'blue' },
+        { ...ai, id: 'bad', name: 5, program: 'Bad' },
+        { ...ai, name: 'Copy', program: 'Copy' },
+      ],
+    });
+    await fs.writeFile(file, bytes);
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.getSettings().profiles).toEqual([ai, mail]);
+    expect(store.getSettings().profileId).toBe('mail');
+    expect(store.issue).toBe('partial');
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+
+    const reloaded = new AppStore(dir);
+    await reloaded.load();
+    await reloaded.updateSettings({ autoPaste: false });
+    const updated = new AppStore(dir);
+    await updated.load();
+    expect(updated.getSettings()).toMatchObject({ profileId: 'mail', profiles: [ai, mail] });
+    expect(updated.issue).toBeUndefined();
+    expect(await fs.readFile(file + '.corrupt', 'utf-8')).toBe(bytes);
+  });
+
+  it('keeps valid glossary terms next to an over-long one', async () => {
+    const dir = await makeTempDir();
+    const term = { heard: 'super base', written: 'Supabase' };
+    await fs.writeFile(
+      path.join(dir, 'settings.json'),
+      JSON.stringify({ _schemaVersion: 2, terms: [term, { heard: 'x'.repeat(81), written: 'X' }] }),
+    );
+    const store = new AppStore(dir);
+    await store.load();
+    expect(store.getSettings().terms).toEqual([term]);
+  });
+
+  it('removes leftover temporary files on load and after clearing history', async () => {
+    const dir = await makeTempDir();
+    await fs.writeFile(path.join(dir, 'history.json.tmp-4242-1700000000000-7'), '[{"secret":1}]');
+    await fs.writeFile(path.join(dir, 'settings.json.tmp-1-2-3'), '{}');
+    const store = new AppStore(dir);
+    await store.load();
+    expect((await fs.readdir(dir)).sort()).toEqual(['settings.json']);
+    await fs.writeFile(path.join(dir, 'history.json.tmp-4242-1700000000001-8'), '[{"secret":2}]');
+    await store.clearHistory();
+    expect((await fs.readdir(dir)).sort()).toEqual(['history.json', 'settings.json']);
+    expect(await fs.readFile(path.join(dir, 'history.json'), 'utf-8')).toBe('[]');
+  });
 });
