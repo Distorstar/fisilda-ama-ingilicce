@@ -1,12 +1,29 @@
 import type { UtilityProcess } from 'electron';
 import type { AppSettings, DownloadProgressEvent } from '../../shared/types';
 
-class ProcessFailure extends Error {}
+class ProcessFailure extends Error {
+  constructor(
+    message: string,
+    readonly slowCpu = false,
+  ) {
+    super(message);
+  }
+}
 
 interface Request {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
-  timer: NodeJS.Timeout;
+  budget: number;
+  stall: boolean;
+  timer?: NodeJS.Timeout;
+}
+
+export function budgetFor(payload: Record<string, unknown>) {
+  if (payload.type === 'download-model') return 600000;
+  // Float32 PCM at 16 kHz: 64 bytes per millisecond.
+  const audioMs =
+    payload.samplesBuffer instanceof ArrayBuffer ? payload.samplesBuffer.byteLength / 64 : 0;
+  return 180000 + 3 * audioMs;
 }
 
 export class Supervisor {
@@ -53,7 +70,15 @@ export class Supervisor {
     this.child = worker;
     worker.on('message', (msg) => {
       if (this.child !== worker) return;
-      if (msg.type === 'download-progress') return this.progress(msg.event);
+      if (msg.type === 'download-progress') {
+        const head = this.requests.values().next().value;
+        if (head?.stall) {
+          clearTimeout(head.timer);
+          head.timer = undefined;
+          this.watchHead();
+        }
+        return this.progress(msg.event);
+      }
       if (msg.type === 'backend') {
         this.backend = msg.name;
         return;
@@ -62,6 +87,7 @@ export class Supervisor {
       if (!call || msg.type !== 'response') return;
       clearTimeout(call.timer);
       this.requests.delete(msg.requestId);
+      this.watchHead();
       this.armTimer();
       if (msg.ok) call.resolve(msg.result);
       else call.reject(new Error(msg.error || 'Inference error'));
@@ -70,6 +96,18 @@ export class Supervisor {
       if (this.child === worker) this.stop(new ProcessFailure('Inference stopped'), false);
     });
     return worker;
+  }
+
+  // The worker runs one request at a time, so only the head can be hung.
+  private watchHead() {
+    const head = this.requests.values().next().value;
+    if (!head || head.timer) return;
+    const worker = this.child;
+    head.timer = setTimeout(() => {
+      if (this.child !== worker) return;
+      const slowCpu = this.forceCpu || this.acceleration === 'cpu' || this.backend === 'cpu';
+      this.stop(new ProcessFailure('Inference timeout', slowCpu));
+    }, head.budget);
   }
 
   private stop(error = new Error('Cancelled'), kill = true) {
@@ -102,13 +140,13 @@ export class Supervisor {
     const download = payload.type === 'download-model';
     try {
       return await new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(
-          () => {
-            if (this.child === child) this.stop(new ProcessFailure('Inference timeout'));
-          },
-          download ? 3600000 : 180000,
-        );
-        this.requests.set(requestId, { timer, resolve: resolve as Request['resolve'], reject });
+        this.requests.set(requestId, {
+          resolve: resolve as Request['resolve'],
+          reject,
+          budget: budgetFor(payload),
+          stall: download,
+        });
+        this.watchHead();
         try {
           // Keep the original PCM in the parent for a single replay after a native crash.
           child.postMessage({ ...payload, requestId });
@@ -117,7 +155,8 @@ export class Supervisor {
         }
       });
     } catch (error) {
-      if (!retry || download || !(error instanceof ProcessFailure) || this.closed) throw error;
+      if (!retry || download || !(error instanceof ProcessFailure) || error.slowCpu || this.closed)
+        throw error;
       this.forceCpu = true;
       return this.call<T>(payload, false);
     }
