@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { progressReporter } from '../src/main/ml/progress';
+import type { DownloadProgressEvent } from '../src/shared/types';
+
+const id = 'onnx-community/whisper-small';
+
+function harness() {
+  const sent: DownloadProgressEvent[] = [];
+  let clock = 0;
+  const report = progressReporter(
+    id,
+    (event) => sent.push(event),
+    () => clock,
+  );
+  return {
+    sent,
+    report,
+    tick(ms: number) {
+      clock += ms;
+    },
+  };
+}
+
+function chunk(files: Record<string, { loaded: number; total: number }>, file: string) {
+  const loaded = Object.values(files).reduce((n, f) => n + f.loaded, 0);
+  const total = Object.values(files).reduce((n, f) => n + f.total, 0);
+  return [
+    { status: 'progress_total', progress: (loaded / total) * 100, loaded, total },
+    {
+      status: 'progress',
+      file,
+      progress: (files[file].loaded / files[file].total) * 100,
+      loaded: files[file].loaded,
+      total: files[file].total,
+    },
+  ];
+}
+
+describe('progressReporter', () => {
+  it('never goes backwards with interleaved files and ends at 100', () => {
+    const { sent, report, tick } = harness();
+    const files = { 'a.onnx': { loaded: 0, total: 1000 }, 'b.onnx': { loaded: 0, total: 3000 } };
+    for (let i = 0; i < 100; i++) {
+      for (const [name, step] of [
+        ['a.onnx', 10],
+        ['b.onnx', 30],
+      ] as const) {
+        files[name].loaded += step;
+        for (const event of chunk(files, name)) report(event);
+        tick(50);
+      }
+    }
+    const values = sent.map((e) => e.progress ?? 0);
+    expect(values.length).toBeGreaterThan(1);
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeGreaterThanOrEqual(values[i - 1]);
+    expect(values.at(-1)).toBe(100);
+    expect(sent.every((e) => e.modelId === id && e.status === 'progress')).toBe(true);
+  });
+
+  it('prefers progress_total over per-file events', () => {
+    const { sent, report, tick } = harness();
+    report({ status: 'progress_total', loaded: 10, total: 4000 });
+    report({ status: 'progress', file: 'config.json', loaded: 10, total: 10 });
+    tick(200);
+    report({ status: 'progress_total', loaded: 20, total: 4000 });
+    report({ status: 'progress', file: 'config.json', loaded: 20, total: 20 });
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.every((e) => e.total === 4000)).toBe(true);
+    expect(sent.at(-1)?.progress).toBe(0.5);
+  });
+
+  it('sends at most 12 messages for 10,000 events within one second', () => {
+    const { sent, report, tick } = harness();
+    for (let i = 0; i < 10000; i++) {
+      report({ status: 'progress_total', loaded: i, total: 20000 });
+      tick(0.1);
+    }
+    expect(sent.length).toBeLessThanOrEqual(12);
+  });
+
+  it('always sends the first event', () => {
+    const { sent, report } = harness();
+    report({ status: 'progress', file: 'a.onnx', loaded: 1, total: 100 });
+    expect(sent).toEqual([{ modelId: id, status: 'progress', progress: 1, loaded: 1, total: 100 }]);
+  });
+
+  it('sends 100% exactly once', () => {
+    const { sent, report, tick } = harness();
+    report({ status: 'progress_total', loaded: 10, total: 100 });
+    report({ status: 'progress_total', loaded: 100, total: 100 });
+    for (let i = 0; i < 5; i++) {
+      tick(500);
+      report({ status: 'progress_total', loaded: 100, total: 100 });
+    }
+    expect(sent.filter((e) => e.progress === 100)).toHaveLength(1);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('sums files without progress_total and stays monotonic when a file starts late', () => {
+    const { sent, report, tick } = harness();
+    report({ status: 'progress', file: 'a.onnx', loaded: 50, total: 100 });
+    tick(200);
+    report({ status: 'progress', file: 'a.onnx', loaded: 90, total: 100 });
+    tick(200);
+    report({ status: 'progress', file: 'b.onnx', loaded: 0, total: 900 });
+    tick(200);
+    report({ status: 'progress', file: 'b.onnx', loaded: 900, total: 900 });
+    tick(200);
+    report({ status: 'progress', file: 'a.onnx', loaded: 100, total: 100 });
+    expect(sent[0]).toMatchObject({ progress: 50, loaded: 50, total: 100 });
+    expect(sent[2]).toMatchObject({ progress: 90, loaded: 90, total: 1000 });
+    const values = sent.map((e) => e.progress ?? 0);
+    for (let i = 1; i < values.length; i++) expect(values[i]).toBeGreaterThanOrEqual(values[i - 1]);
+    expect(values.at(-1)).toBe(100);
+  });
+
+  it('reports 0 rather than NaN for empty or missing totals', () => {
+    const { sent, report, tick } = harness();
+    report({ status: 'progress_total', loaded: 0, total: 0 });
+    tick(200);
+    report({ status: 'progress_total' });
+    tick(200);
+    report({ status: 'progress', file: 'a.onnx' });
+    expect(sent.length).toBeGreaterThan(0);
+    for (const event of sent) expect(event.progress).toBe(0);
+  });
+
+  it('does not forward initiate, download, done or ready', () => {
+    const { sent, report, tick } = harness();
+    for (const status of ['initiate', 'download', 'done', 'ready']) {
+      report({ status, file: 'a.onnx' });
+      tick(200);
+    }
+    expect(sent).toEqual([]);
+  });
+});

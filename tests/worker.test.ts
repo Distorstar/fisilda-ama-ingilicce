@@ -1,0 +1,267 @@
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TRANSLATOR } from '../src/shared/types';
+
+const state = vi.hoisted(() => ({
+  tmp: '',
+  port: null as unknown as EventEmitter & { postMessage: ReturnType<typeof vi.fn> },
+}));
+const pipeline = vi.hoisted(() => vi.fn());
+
+vi.mock('node:worker_threads', () => ({
+  get parentPort() {
+    return state.port;
+  },
+  get workerData() {
+    return { cacheDir: state.tmp, bundledModelsDir: state.tmp, vadPath: 'unused.onnx' };
+  },
+}));
+vi.mock('onnxruntime-node', () => ({
+  listSupportedBackends: () => [
+    { name: 'cpu', bundled: true },
+    { name: 'cuda', bundled: true },
+    { name: 'dml', bundled: true },
+    { name: 'coreml', bundled: true },
+  ],
+  InferenceSession: { create: vi.fn() },
+  Tensor: class {},
+}));
+vi.mock('@huggingface/transformers', () => ({ env: {}, pipeline }));
+
+state.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sozyaz-worker-'));
+afterAll(() => fs.rmSync(state.tmp, { recursive: true, force: true }));
+
+const whisper = 'onnx-community/whisper-small';
+const expected =
+  process.platform === 'win32' ? 'dml' : process.platform === 'darwin' ? 'coreml' : 'cuda';
+
+let counter = 0;
+async function request(message: Record<string, unknown>) {
+  const requestId = String(++counter);
+  const reply = new Promise<{ ok: boolean; result?: unknown; error?: string }>((resolve) => {
+    const check = () => {
+      const found = state.port.postMessage.mock.calls
+        .map(([m]) => m)
+        .find((m) => m.type === 'response' && m.requestId === requestId);
+      if (found) resolve(found);
+      else setTimeout(check, 1);
+    };
+    check();
+  });
+  state.port.emit('message', { requestId, ...message });
+  return reply;
+}
+
+function devices() {
+  return pipeline.mock.calls
+    .filter(([task]) => task === 'automatic-speech-recognition')
+    .map(([, , options]) => options.device);
+}
+
+function backends() {
+  return state.port.postMessage.mock.calls
+    .map(([m]) => m)
+    .filter((m) => m.type === 'backend')
+    .map((m) => m.name);
+}
+
+function asr(run: (...args: unknown[]) => unknown = () => ({ text: '' })) {
+  return Object.assign(vi.fn(run), { dispose: vi.fn() });
+}
+
+beforeEach(async () => {
+  vi.resetModules();
+  pipeline.mockReset();
+  state.port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+  await import('../src/main/ml/worker');
+});
+
+describe('worker device fallback', () => {
+  it('keeps the accelerator when a download fails', async () => {
+    pipeline.mockRejectedValue(new Error('fetch failed'));
+    const download = await request({ type: 'download-model', modelId: whisper });
+    expect(download).toMatchObject({ ok: false, error: 'fetch failed' });
+
+    pipeline.mockReset();
+    pipeline.mockResolvedValue(asr());
+    const load = await request({ type: 'load-model', modelId: whisper });
+    expect(load.ok).toBe(true);
+    expect(devices()[0]).toBe(expected);
+    expect(devices()[0]).not.toBe('cpu');
+    expect(backends()).not.toContain('cpu');
+  });
+
+  it('switches to the CPU once the CPU load works', async () => {
+    pipeline.mockRejectedValueOnce(new Error('no gpu')).mockResolvedValue(asr());
+    const load = await request({ type: 'load-model', modelId: whisper });
+    expect(load.ok).toBe(true);
+    expect(devices()).toEqual([expected, 'cpu']);
+    expect(backends()).toEqual(['cpu']);
+
+    await request({ type: 'unload-model', modelId: whisper });
+    await request({ type: 'load-model', modelId: whisper });
+    expect(devices()).toEqual([expected, 'cpu', 'cpu']);
+  });
+
+  it('tries the accelerator again when the CPU load fails too', async () => {
+    pipeline.mockRejectedValue(new Error('broken'));
+    const load = await request({ type: 'load-model', modelId: whisper });
+    expect(load.ok).toBe(false);
+    expect(devices()).toEqual([expected, 'cpu']);
+
+    await request({ type: 'load-model', modelId: whisper });
+    expect(devices()).toEqual([expected, 'cpu', expected, 'cpu']);
+  });
+
+  const transcribe = {
+    type: 'transcribe-and-clean',
+    samplesBuffer: new Float32Array(16000).fill(0.1).buffer,
+    lowEnergy: false,
+    mode: 'same-language',
+    tone: 'natural',
+    selfCorrections: false,
+    sameLanguageSource: 'english',
+    cleanupTier: 'off',
+    whisperModel: whisper,
+    cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    llmDownloaded: false,
+    terms: [],
+  };
+
+  it('retries inference on the CPU after an accelerator error', async () => {
+    pipeline
+      .mockResolvedValueOnce(
+        asr(() => {
+          throw new Error('kernel failed');
+        }),
+      )
+      .mockResolvedValue(asr(() => ({ text: 'hello world' })));
+    const reply = await request(transcribe);
+    expect(reply).toMatchObject({ ok: true, result: { finalText: 'hello world' } });
+    expect(devices()).toEqual([expected, 'cpu']);
+    expect(backends()).toEqual([expected, 'cpu']);
+  });
+
+  it('restores the accelerator when the CPU retry fails too', async () => {
+    const failing = () =>
+      asr(() => {
+        throw new Error('kernel failed');
+      });
+    pipeline.mockImplementation(async () => failing());
+    const reply = await request(transcribe);
+    expect(reply.ok).toBe(false);
+    expect(devices()).toEqual([expected, 'cpu']);
+
+    pipeline.mockResolvedValue(asr());
+    await request({ type: 'load-model', modelId: whisper });
+    expect(devices().at(-1)).toBe(expected);
+  });
+});
+
+describe('worker download progress', () => {
+  function libraryEvents() {
+    const files = { 'config.json': 251, 'onnx/model.onnx': 300_000 };
+    const total = 300_251;
+    const events: Record<string, unknown>[] = [];
+    let done = 0;
+    const chunk = (file: keyof typeof files, loaded: number) => {
+      events.push(
+        {
+          status: 'progress_total',
+          name: 'm',
+          progress: ((done + loaded) / total) * 100,
+          loaded: done + loaded,
+          total,
+        },
+        {
+          status: 'progress',
+          name: 'm',
+          file,
+          progress: (loaded / files[file]) * 100,
+          loaded,
+          total: files[file],
+        },
+      );
+    };
+    for (const file of Object.keys(files) as (keyof typeof files)[]) {
+      events.push({ status: 'initiate', name: 'm', file }, { status: 'download', name: 'm', file });
+    }
+    chunk('config.json', 251);
+    events.push({ status: 'done', name: 'm', file: 'config.json' });
+    done = 251;
+    for (let i = 1; i <= 300; i++) chunk('onnx/model.onnx', i * 1000);
+    events.push(
+      { status: 'done', name: 'm', file: 'onnx/model.onnx' },
+      { status: 'ready', task: 't', model: 'm' },
+    );
+    return events;
+  }
+
+  it.each([whisper, TRANSLATOR, 'onnx-community/Qwen2.5-0.5B-Instruct'])(
+    'forwards only throttled progress then one ready for %s',
+    async (id) => {
+      const emitted = libraryEvents();
+      pipeline.mockImplementation(
+        async (
+          _task: string,
+          _model: string,
+          options: { progress_callback?: (e: unknown) => void },
+        ) => {
+          for (const event of emitted) options.progress_callback?.(event);
+          return asr();
+        },
+      );
+      const reply = await request({ type: 'download-model', modelId: id });
+      expect(reply.ok).toBe(true);
+      const events = state.port.postMessage.mock.calls
+        .map(([m]) => m)
+        .filter((m) => m.type === 'download-progress')
+        .map((m) => m.event);
+      expect(events.length).toBeGreaterThan(1);
+      expect(events.length).toBeLessThan(emitted.length / 10);
+      const progress = events.slice(0, -1);
+      expect(progress.every((e) => e.status === 'progress' && e.modelId === id)).toBe(true);
+      expect(progress.every((e) => e.total === 300_251)).toBe(true);
+      for (let i = 1; i < progress.length; i++) {
+        expect(progress[i].progress).toBeGreaterThanOrEqual(progress[i - 1].progress);
+      }
+      expect(progress.at(-1).progress).toBe(100);
+      expect(events.at(-1)).toEqual({ modelId: id, status: 'ready', progress: 100 });
+    },
+  );
+});
+
+describe('worker Turkish-first glossary', () => {
+  it('applies personal terms before translating when cleanup is off', async () => {
+    const inputs: string[] = [];
+    pipeline.mockImplementation(async (task: string) => {
+      if (task !== 'translation') throw new Error('unexpected ' + task);
+      return Object.assign(
+        vi.fn(async (input: string) => {
+          inputs.push(input);
+          return [{ translation_text: 'Open the Supabase project.' }];
+        }),
+        { dispose: vi.fn() },
+      );
+    });
+    const reply = await request({
+      type: 'test-cleanup',
+      text: 'super base projesini aç',
+      mode: 'tr-to-en',
+      tone: 'natural',
+      translation: 'source',
+      translationCacheDir: state.tmp,
+      selfCorrections: false,
+      cleanupTier: 'off',
+      useLlm: false,
+      cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+      llmDownloaded: false,
+      terms: [{ heard: 'super base', written: 'Supabase' }],
+    });
+    expect(reply.ok).toBe(true);
+    expect(inputs.join(' ')).toContain('Supabase');
+  });
+});
