@@ -1,0 +1,108 @@
+name: Windows denemesi
+
+# Uygulamayı gerçek bir Windows makinesinde derler, kurar ve çalıştırır. Hiçbir şey yayımlamaz.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/**']
+    paths:
+      - 'src/**'
+      - 'scripts/**'
+      - 'package-lock.json'
+      - 'electron-builder.yml'
+      - '.github/workflows/windows.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  engine:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      # The letter "ö" is the point: the app's own folder has one.
+      MODELS: ${{ github.workspace }}\deneme\Sözyaz\models
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Modelleri hazırla
+        run: |
+          node scripts/fetch-bundled-model.mjs
+          $hf = 'https://huggingface.co'
+          New-Item -ItemType Directory -Force "$env:MODELS\tencent\Hy-MT3-1.8B-GGUF", "$env:MODELS\ggerganov\whisper-large-v3-turbo", "$env:MODELS\onnx-community" | Out-Null
+          Move-Item bundled-models\onnx-community\whisper-medium-ONNX "$env:MODELS\onnx-community\"
+          curl.exe -fsSL --retry 3 -o "$env:MODELS\tencent\Hy-MT3-1.8B-GGUF\Hy-MT3-1.8B-Q4_K_M.gguf" "$hf/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf"
+          if ($LASTEXITCODE) { exit 1 }
+          # A small model stands in for Turbo, which takes minutes without a real card.
+          curl.exe -fsSL --retry 3 -o "$env:MODELS\ggerganov\whisper-large-v3-turbo\ggml-large-v3-turbo-q5_0.bin" "$hf/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Sesli cümle üret
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+          $voice.SetOutputToWaveFile("$pwd\deneme\cumle.wav", $format)
+          $voice.Speak('Remove the Redux store and use a context provider.')
+          $voice.Dispose()
+      - name: Ekran kartı olmadan
+        run: |
+          & node_modules\electron\dist\electron.exe scripts\check-engine.cjs out\main\chunks "$env:MODELS" deneme\cumle.wav cpu | Out-Host
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Yazılımsal Vulkan sürücüsünü kur
+        run: |
+          & "$env:CONDA\Scripts\conda.exe" create -y -q -p C:\lavapipe -c conda-forge --override-channels mesa-lavapipe
+          $driver = Get-ChildItem C:\lavapipe -Recurse -Filter 'lvp_icd*.json' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $driver) { exit 1 }
+          Get-Content $driver
+          New-Item -Force 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' | Out-Null
+          New-ItemProperty -Force 'HKLM:\SOFTWARE\Khronos\Vulkan\Drivers' -Name $driver -Value 0 -PropertyType DWord | Out-Null
+          "C:\lavapipe\Library\bin" >> $env:GITHUB_PATH
+      - name: Vulkan ile
+        env:
+          GGML_VK_VISIBLE_DEVICES: '0'
+          SOZYAZ_SOFTWARE_GPU: '1'
+        run: |
+          & node_modules\electron\dist\electron.exe scripts\check-engine.cjs out\main\chunks "$env:MODELS" deneme\cumle.wav vulkan | Out-Host
+          if ($LASTEXITCODE) { exit 1 }
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package:win
+        env:
+          ELECTRON_BUILDER_COMPRESSION_LEVEL: '1'
+      - name: Kur ve aç
+        run: |
+          Get-ChildItem release -File | Select-Object Name, Length | Format-Table | Out-Host
+          $setup = Get-ChildItem release\Sozyaz-Setup-*.exe | Select-Object -First 1
+          Start-Process -Wait $setup.FullName '/S'
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" -Recurse -Depth 2 -Filter 'S*zyaz.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $app) { exit 1 }
+          Write-Host $app
+          & $app --smoke-test --use-fake-device-for-media-stream --use-fake-ui-for-media-stream "--user-data-dir=$env:RUNNER_TEMP\profil" | Tee-Object -Variable log | Out-Host
+          if (($log -join "`n") -notmatch 'SOZYAZ_SMOKE_TEST_OK') { exit 1 }

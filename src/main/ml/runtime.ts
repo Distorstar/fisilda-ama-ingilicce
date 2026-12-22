@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import type { Llama, LlamaModel } from 'node-llama-cpp';
 import type { ChatMessage } from '../cleanup/smartCleanup';
 import type { GraphicsInfo } from '../../shared/types';
@@ -23,28 +24,36 @@ async function readModelsInPlace(): Promise<void> {
   if (process.platform !== 'linux' || !process.versions.electron) return;
   const { default: koffi } = await import('koffi');
   const maps = await fs.readFile('/proc/self/maps', 'utf-8');
-  const libraries = [...new Set(maps.split('\n').map((line) => line.slice(line.indexOf('/'))))]
-    .filter((file) => /\/libggml(?:-base)?[\w.]*\.so[\w.]*$/u.test(file))
-    .map((file) => koffi.load(file));
-  const find = (declaration: string) => {
-    for (const library of libraries) {
-      try {
-        return library.func(declaration);
-      } catch {
-        // It is in the other one.
+  // Without a usable card both the Vulkan and the CPU build are loaded, each with its own list.
+  const builds = new Map<string, Set<string>>();
+  for (const line of maps.split('\n')) {
+    const file = line.slice(line.indexOf('/'));
+    if (!/\/libggml(?:-base)?[\w.]*\.so[\w.]*$/u.test(file)) continue;
+    const folder = path.dirname(file);
+    builds.set(folder, (builds.get(folder) ?? new Set()).add(file));
+  }
+  for (const files of builds.values()) {
+    const libraries = [...files].map((file) => koffi.load(file));
+    const find = (declaration: string) => {
+      for (const library of libraries) {
+        try {
+          return library.func(declaration);
+        } catch {
+          // It is in the other one.
+        }
       }
-    }
-    throw new Error('Missing ' + declaration);
-  };
-  const cpu = find('void *ggml_backend_dev_by_type(int type)')(0);
-  const registry = find('void *ggml_backend_dev_backend_reg(void *device)')(cpu);
-  const extra = find('void *ggml_backend_reg_get_proc_address(void *registry, str name)')(
-    registry,
-    'ggml_backend_dev_get_extra_bufts',
-  );
-  if (!extra) return;
-  const list = koffi.call(extra, koffi.proto('void *(void *device)'), cpu);
-  if (list) koffi.encode(list, 'void *', null);
+      throw new Error('Missing ' + declaration);
+    };
+    const cpu = find('void *ggml_backend_dev_by_type(int type)')(0);
+    if (!cpu) continue;
+    const registry = find('void *ggml_backend_dev_backend_reg(void *device)')(cpu);
+    const extra = find('void *ggml_backend_reg_get_proc_address(void *registry, str name)')(
+      registry,
+      'ggml_backend_dev_get_extra_bufts',
+    );
+    const list = extra && koffi.call(extra, koffi.proto('void *(void *device)'), cpu);
+    if (list) koffi.encode(list, 'void *', null);
+  }
 }
 
 async function open(allowGpu: boolean): Promise<Runtime> {

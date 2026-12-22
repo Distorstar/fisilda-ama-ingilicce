@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { runtime } from './runtime';
 
 export interface SpeechModel {
@@ -21,13 +22,31 @@ export function windowFor(samples: number): number {
   return Math.min(FULL, Math.max(512, Math.ceil(steps / 64) * 64));
 }
 
+/**
+ * On Windows whisper.cpp cannot open a path with a letter like "ö" in it, and the app's own folder
+ * is called Sözyaz. From inside the folder, the plain file name is enough.
+ */
+async function openHere<T>(file: string, open: (file: string) => Promise<T>): Promise<T> {
+  if (process.platform !== 'win32') return open(file);
+  const before = process.cwd();
+  process.chdir(path.dirname(file));
+  try {
+    return await open(path.basename(file));
+  } finally {
+    // Windows cannot delete a folder that a program is standing in.
+    process.chdir(before);
+  }
+}
+
 /** Whisper on the graphics card. Resolves to nothing when the card cannot be used for it. */
 export async function loadSpeech(file: string): Promise<SpeechModel | undefined> {
   if (!(await runtime(true)).gpu) return undefined;
   const { initWhisper } = await import('@fugood/whisper.node');
-  const context = await initWhisper(
-    { filePath: file, useGpu: true, useFlashAttn: true },
-    process.platform === 'darwin' ? 'default' : 'vulkan',
+  const context = await openHere(file, (filePath) =>
+    initWhisper(
+      { filePath, useGpu: true, useFlashAttn: true },
+      process.platform === 'darwin' ? 'default' : 'vulkan',
+    ),
   );
   const run = (samples: Float32Array, language: string, prompt?: string, maxTokens?: number) =>
     context.transcribeData(samples, {
