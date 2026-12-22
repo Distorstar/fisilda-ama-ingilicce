@@ -1,6 +1,8 @@
 name: Windows denemesi
 
 # Uygulamayı gerçek bir Windows makinesinde derler, kurar ve çalıştırır. Hiçbir şey yayımlamaz.
+# İletisinde [taslak] geçen bir işlemede kurulum dosyasını taslak sürüme ekler. Taslağı yalnızca
+# depoya yazma yetkisi olanlar görür.
 on:
   workflow_dispatch:
   push:
@@ -84,6 +86,8 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -106,3 +110,19 @@ jobs:
           Write-Host $app
           & $app --smoke-test --use-fake-device-for-media-stream --use-fake-ui-for-media-stream "--user-data-dir=$env:RUNNER_TEMP\profil" | Tee-Object -Variable log | Out-Host
           if (($log -join "`n") -notmatch 'SOZYAZ_SMOKE_TEST_OK') { exit 1 }
+      - name: Taslak sürüme ekle
+        if: contains(github.event.head_commit.message, '[taslak]')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $setup = Get-ChildItem release\Sozyaz-Setup-*.exe | Select-Object -First 1 -ExpandProperty FullName
+          (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          gh release view windows-deneme --json isDraft *> $null
+          if ($LASTEXITCODE) {
+            gh release create windows-deneme --draft --title 'Windows denemesi' --notes "Yayımlanmamış deneme paketi: $env:GITHUB_SHA"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          if ((gh release view windows-deneme --json isDraft --jq .isDraft) -ne 'true') { exit 1 }
+          gh release upload windows-deneme $setup --clobber
+          if ($LASTEXITCODE) { exit 1 }
