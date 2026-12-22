@@ -1,9 +1,14 @@
 import { editLocally } from './localEditor';
 import { vocabulary, structurePrompt, lostNames, protectTranslation } from '../cleanup/prompt';
 import type { AppSettings } from '../../shared/types';
+import { downloadFile } from './download';
+import { translatorPrompt } from './translatorPrompt';
+import { loadText, runtime, type TextModel } from './runtime';
+import { loadSpeech, type SpeechModel } from './speech';
 import { listSupportedBackends } from 'onnxruntime-node';
 import { VoiceDetector, provider } from './voice';
 import {
+  GPU_WHISPER,
   TRANSLATOR,
   type ReviewNote,
   type TranslationInfo,
@@ -51,6 +56,12 @@ interface WorkerInitData {
   bundledModelsDir?: string;
 }
 
+/** The ONNX model that takes over when the graphics card cannot be used. */
+interface SpareWhisper {
+  id: WhisperModelId;
+  cacheDir: string;
+}
+
 type EditorOptions = Pick<
   AppSettings,
   'instructions' | 'structure' | 'editor' | 'editorModel' | 'technical' | 'terms' | 'snippets'
@@ -58,8 +69,15 @@ type EditorOptions = Pick<
 type WorkerRequest =
   | { requestId: string; type: 'ping' }
   | { requestId: string; type: 'check-detector' }
+  | { requestId: string; type: 'graphics' }
   | { requestId: string; type: 'download-model'; modelId: ModelId }
-  | { requestId: string; type: 'load-model'; modelId: ModelId; modelCacheDir?: string }
+  | {
+      requestId: string;
+      type: 'load-model';
+      modelId: ModelId;
+      modelCacheDir?: string;
+      spare?: SpareWhisper;
+    }
   | { requestId: string; type: 'unload-model'; modelId: ModelId }
   | (EditorOptions & {
       requestId: string;
@@ -91,6 +109,7 @@ type WorkerRequest =
       cleanupTier: CleanupTier;
       whisperModel: WhisperModelId;
       whisperCacheDir?: string;
+      spareWhisper?: SpareWhisper;
       cleanupLlmModel: CleanupLlmModelId;
       llmCacheDir?: string;
       llmDownloaded: boolean;
@@ -128,6 +147,40 @@ let device: ReturnType<typeof provider> = provider(
   preference === 'cpu' ? 'cpu' : 'auto',
 );
 
+// The CPU build stays in charge after a crash: the parent restarts this process with 'cpu'.
+const allowGpu = preference !== 'cpu' && workerData?.acceleration !== 'cpu';
+const modelFile = (id: ModelId, root: string) =>
+  path.join(root, ...id.split('/'), getModelSpec(id).file!.name);
+
+let speech: { id: WhisperModelId; model: SpeechModel } | undefined;
+// Set once the card has failed, so nobody waits for the same failure twice.
+let speechBroken = false;
+
+async function disposeSpeech() {
+  const previous = speech;
+  speech = undefined;
+  await previous?.model.dispose().catch(() => undefined);
+}
+
+async function ensureSpeechLoaded(id: WhisperModelId, root: string) {
+  if (speech?.id === id) return speech.model;
+  if (speechBroken || !allowGpu) return undefined;
+  await disposeSpeech();
+  try {
+    const model = await loadSpeech(modelFile(id, root));
+    if (model) {
+      speech = { id, model };
+      const { gpu } = await runtime(true);
+      port.postMessage({ type: 'backend', name: gpu?.api.toLowerCase() ?? 'vulkan' });
+      return model;
+    }
+  } catch {
+    // The spare model answers instead.
+  }
+  speechBroken = true;
+  return undefined;
+}
+
 env.cacheDir = cacheDir;
 env.localModelPath = bundledModelsDir || cacheDir;
 env.allowLocalModels = true;
@@ -146,7 +199,7 @@ let activeLlmPipeline: TextGenerationPipeline | null = null;
 
 type ProgressCallback = ReturnType<typeof progressReporter>;
 /** One sentence in, English out. Names are spellings the translation must keep. */
-type Translate = (text: string, names?: string[]) => Promise<string>;
+type Translate = (text: string, developer: boolean, names?: string[]) => Promise<string>;
 let translator: { id: TranslatorId; run: Translate; dispose: () => Promise<unknown> } | undefined;
 // Sentences finished while the user is still talking are already here when the take ends.
 const translated = new Map<string, string>();
@@ -160,80 +213,79 @@ async function disposeTranslator() {
 
 async function loadTranslator(id: TranslatorId, root: string, report?: ProgressCallback) {
   if (translator?.id === id && !report) return translator;
-  const spec = getModelSpec(id);
+  await disposeTranslator();
+  if (id === TRANSLATOR) {
+    const open = async (onCard: boolean) => {
+      const loaded: TextModel = await loadText(modelFile(id, root), allowGpu, 2048, onCard);
+      try {
+        // Reads the fixed part of the prompt, and on a graphics card compiles its programs, so
+        // that the first sentence does not wait for either.
+        await loaded.complete(translatorPrompt('Merhaba.', true), 1);
+        return loaded;
+      } catch (error) {
+        await loaded.dispose();
+        throw error;
+      }
+    };
+    const model = await open(true).catch((error) => {
+      // Another program may be holding the card's memory. The CPU takes about a second.
+      if (!allowGpu) throw error;
+      return open(false);
+    });
+    translator = {
+      id,
+      dispose: () => model.dispose(),
+      run: async (text, developer, names) => {
+        const output = await model.complete(
+          translatorPrompt(text, developer, names),
+          Math.min(512, 48 + text.length),
+        );
+        return output.replace(/\s+/gu, ' ').trim();
+      },
+    };
+    return translator;
+  }
   const previous = env.allowRemoteModels;
   env.allowRemoteModels = !!report;
-  const options = {
-    local_files_only: !report,
-    cache_dir: root,
-    revision: spec.revision ?? 'main',
-    device: 'cpu' as const,
-    dtype: spec.dtype as 'q8',
-    progress_callback: report,
-  };
-  const threads = (most: number) => ({
-    intraOpNumThreads: Math.min(most, availableParallelism()),
-    interOpNumThreads: 1,
-  });
   try {
-    await disposeTranslator();
-    if (id === TRANSLATOR) {
-      const model: TextGenerationPipeline = await pipeline('text-generation', id, {
-        ...options,
-        session_options: threads(8),
-      });
-      translator = {
-        id,
-        dispose: () => model.dispose(),
-        run: async (text, names) => {
-          const glossary = names?.length
-            ? 'Reference the following translations:\n' +
-              names.map((name) => `${name} translates to ${name}`).join('\n') +
-              '\n\n'
-            : '';
-          const output = await model(
-            [
-              {
-                role: 'user',
-                content:
-                  glossary +
-                  'Translate the following text into English. Note that you must ONLY output the translated result without any additional explanation:\n\n' +
-                  text,
-              },
-            ],
-            { max_new_tokens: Math.min(512, 48 + text.length), do_sample: false },
-          );
-          const reply = (output as { generated_text: { content: string }[] }[])[0].generated_text;
-          return (reply.at(-1)?.content ?? '').replace(/\s+/gu, ' ').trim();
-        },
-      };
-    } else {
-      const model: TranslationPipeline = await pipeline('translation', id, {
-        ...options,
-        session_options: threads(4),
-      });
-      translator = {
-        id,
-        dispose: () => model.dispose(),
-        run: async (text) => {
-          const result = await model(text, { max_new_tokens: 300, do_sample: false });
-          return (result[0] as { translation_text: string }).translation_text;
-        },
-      };
-    }
+    const model: TranslationPipeline = await pipeline('translation', id, {
+      local_files_only: !report,
+      cache_dir: root,
+      device: 'cpu',
+      dtype: 'q8',
+      session_options: {
+        intraOpNumThreads: Math.min(4, availableParallelism()),
+        interOpNumThreads: 1,
+      },
+      progress_callback: report,
+    });
+    translator = {
+      id,
+      dispose: () => model.dispose(),
+      run: async (text) => {
+        const result = await model(text, { max_new_tokens: 300, do_sample: false });
+        return (result[0] as { translation_text: string }).translation_text;
+      },
+    };
     return translator;
   } finally {
     env.allowRemoteModels = previous;
   }
 }
 
-async function remembered(model: NonNullable<typeof translator>, text: string, names?: string[]) {
-  if (names?.length) return model.run(text, names);
-  const known = translated.get(text);
+async function remembered(
+  model: NonNullable<typeof translator>,
+  text: string,
+  developer: boolean,
+  names?: string[],
+) {
+  if (names?.length) return model.run(text, developer, names);
+  const key = Number(developer) + text;
+  const known = translated.get(key);
   if (known !== undefined) return known;
-  const output = await model.run(text);
+  const output = await model.run(text, developer);
   if (translated.size >= 200) translated.clear();
-  translated.set(text, output);
+  translated.set(key, output);
   return output;
 }
 
@@ -278,7 +330,21 @@ async function writeReadyMarker(modelId: ModelId): Promise<void> {
   );
 }
 
+// Test builds of 0.7 stored these two as ONNX folders that nothing can open any more.
+const REPLACED: Partial<Record<ModelId, string>> = {
+  [TRANSLATOR]: 'konstbet/Hy-MT3-1.8B-ONNX',
+  [GPU_WHISPER]: 'onnx-community/whisper-large-v3-turbo',
+};
+async function removeReplaced(id: ModelId) {
+  const old = REPLACED[id];
+  if (old)
+    await fs
+      .rm(path.join(cacheDir, ...old.split('/')), { recursive: true, force: true })
+      .catch(() => undefined);
+}
+
 async function disposeWhisper(): Promise<void> {
+  await disposeSpeech();
   if (activeWhisperPipeline) {
     try {
       await activeWhisperPipeline.dispose();
@@ -366,7 +432,6 @@ async function ensureWhisperLoaded(
         local_files_only: !allowDownload,
         cache_dir: targetCacheDir,
         dtype: spec.dtype as never,
-        revision: spec.revision ?? 'main',
         device: target,
         session_options: {
           ...(target === 'dml'
@@ -377,16 +442,20 @@ async function ensureWhisperLoaded(
         },
         progress_callback: onProgress,
       });
+    // An 8-bit encoder uses operations that graphics cards do not have. Every one of them would
+    // be handed back to the CPU, which is slower than staying there.
+    const target =
+      typeof spec.dtype === 'object' && spec.dtype.encoder_model === 'q8' ? 'cpu' : device;
     let asr;
     try {
-      asr = await load(device);
+      asr = await load(target);
     } catch (error) {
-      if (device === 'cpu') throw error;
+      if (target === 'cpu') throw error;
       asr = await load('cpu');
       device = 'cpu';
     }
     hideHint(asr);
-    port.postMessage({ type: 'backend', name: device });
+    port.postMessage({ type: 'backend', name: target === 'cpu' ? 'cpu' : device });
     activeWhisperPipeline = asr;
     activeWhisperId = modelId;
     activeWhisperCacheDir = targetCacheDir;
@@ -507,6 +576,9 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       if (silence.length) throw new Error('Invalid speech detector');
       return { ok: true };
     }
+    case 'graphics': {
+      return { gpu: allowGpu ? ((await runtime(true)).gpu ?? null) : null };
+    }
     case 'ping': {
       return { ok: true, cacheDir: env.cacheDir, bundledModelsDir: env.localModelPath };
     }
@@ -519,7 +591,13 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
         () => port.postMessage({ type: 'download-activity' }),
       );
       try {
-        if (isTranslator(msg.modelId)) await loadTranslator(msg.modelId, cacheDir, report);
+        const { file } = getModelSpec(msg.modelId);
+        if (file) {
+          await downloadFile(file, path.dirname(modelFile(msg.modelId, cacheDir)), (info) =>
+            report(info),
+          );
+          await removeReplaced(msg.modelId);
+        } else if (isTranslator(msg.modelId)) await loadTranslator(msg.modelId, cacheDir, report);
         else if (isWhisperModel(msg.modelId)) {
           await ensureWhisperLoaded(msg.modelId, true, cacheDir, report);
         } else {
@@ -553,7 +631,10 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const targetDir = msg.modelCacheDir || cacheDir;
       if (isTranslator(msg.modelId)) await loadTranslator(msg.modelId, targetDir);
       else if (isWhisperModel(msg.modelId)) {
-        await ensureWhisperLoaded(msg.modelId, false, targetDir);
+        if (!getModelSpec(msg.modelId).file)
+          await ensureWhisperLoaded(msg.modelId, false, targetDir);
+        else if (!(await ensureSpeechLoaded(msg.modelId, targetDir)) && msg.spare)
+          await ensureWhisperLoaded(msg.spare.id, false, msg.spare.cacheDir);
       } else {
         await ensureLlmLoaded(msg.modelId, false, targetDir);
       }
@@ -562,7 +643,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
 
     case 'unload-model': {
       if (translator?.id === msg.modelId) await disposeTranslator();
-      if (activeWhisperId === msg.modelId) {
+      if (activeWhisperId === msg.modelId || speech?.id === msg.modelId) {
         await disposeWhisper();
       }
       if (activeLlmId === msg.modelId) {
@@ -590,7 +671,8 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const model = await loadTranslator(msg.translationModel, msg.translationCacheDir);
       const source = turkishSource(holdSnippets(msg.text, msg.snippets ?? []).held, msg);
       for (const line of source.split(/\n+/u))
-        for (const part of translationChunks(line)) await remembered(model, part);
+        for (const part of translationChunks(line))
+          await remembered(model, part, msg.technical !== false);
       return {};
     }
 
@@ -625,8 +707,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       const recognize = async (transcribeTurkish: boolean) => {
         if (msg.type === 'test-cleanup') return msg.text;
         if (!samples.length) return '';
-        const load = () =>
-          ensureWhisperLoaded(msg.whisperModel, false, msg.whisperCacheDir || cacheDir);
+        const root = msg.whisperCacheDir || cacheDir;
         const language = msg.mode === 'tr-to-en' ? 'turkish' : msg.sameLanguageSource;
         const opts: Record<string, unknown> = {
           chunk_length_s: 30,
@@ -634,14 +715,38 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
           task: msg.mode === 'tr-to-en' && !transcribeTurkish ? 'translate' : 'transcribe',
         };
         if (language !== 'auto') opts.language = language;
-        if (needsTranslator(msg.whisperModel) && opts.task === 'translate')
-          throw new Error('Missing translation model');
+        const onCard = !!getModelSpec(msg.whisperModel).file;
+        const card =
+          onCard && opts.task === 'transcribe'
+            ? await ensureSpeechLoaded(msg.whisperModel, root)
+            : undefined;
+        const spare = onCard ? msg.spareWhisper : { id: msg.whisperModel, cacheDir: root };
+        if (!card && (!spare || (opts.task === 'translate' && needsTranslator(spare.id))))
+          throw new Error(
+            card === undefined && onCard
+              ? 'Graphics card unavailable'
+              : 'Missing translation model',
+          );
+        const load = () => ensureWhisperLoaded(spare!.id, false, spare!.cacheDir);
         // An English hint pulls ordinary words towards software when Whisper translates, so only
         // Turkish written as Turkish gets one.
         let hint =
           language === 'turkish' && opts.task === 'transcribe'
             ? speechHint(msg.terms ?? [], msg.technical !== false, msg.snippets)
             : '';
+        if (card) {
+          const hear = (prompt: string) => card.transcribe(samples, language, prompt);
+          try {
+            let text = await hear(hint);
+            if (hint && echoesHint(text, hint)) text = await hear('');
+            text = stripHallucinatedEdges(text);
+            return isKnownWhisperSilenceHallucination(text, msg.lowEnergy) ? '' : text;
+          } catch (error) {
+            if (!spare) throw error;
+            await disposeSpeech();
+            speechBroken = true;
+          }
+        }
         const run = async () => {
           const asr = await load();
           const start = hintedStart(asr, hint);
@@ -679,14 +784,23 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
       };
       // Direct decoding cannot reuse a Turkish prefix: the caller decodes the whole take again.
       const reusable = !(fromAudio && msg.prefix && msg.translation === 'source');
+      const timing = { speech: 0, translation: 0 };
+      let clock = performance.now();
+      const lap = (part: keyof typeof timing) => {
+        timing[part] += Math.round(performance.now() - clock);
+        clock = performance.now();
+      };
       let rawWhisperText =
         useSource || reusable
           ? [fromAudio ? msg.prefix : '', await recognize(useSource)].filter(Boolean).join(' ')
           : '';
+      lap('speech');
+      if (fromAudio) info.timing = timing;
       const snippets = msg.snippets ?? [];
       const whole = wholeSnippet(rawWhisperText, snippets);
       if (whole !== undefined)
         return {
+          ...info,
           ...(fromAudio ? { empty: !whole.trim(), rawWhisperText } : { rawInput: msg.text }),
           stage1Text: whole,
           finalText: whole,
@@ -704,7 +818,7 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
               protectTranslation(
                 part,
                 async (input, names) => {
-                  const output = await remembered(model, input, names);
+                  const output = await remembered(model, input, msg.technical !== false, names);
                   return processText ? vocabulary(output, [], msg.technical, false) : output;
                 },
                 msg.terms,
@@ -720,12 +834,15 @@ async function handleRequest(msg: WorkerRequest): Promise<unknown> {
             },
           );
           info.correctedSource = release(source);
+          lap('translation');
         } catch (error) {
           if (!fromAudio) throw error;
           // A missing or damaged optional model must never paste Turkish into an English prompt.
           info.directFallback = true;
           delete info.needsReview;
+          clock = performance.now();
           rawWhisperText = reusable ? await recognize(false) : '';
+          lap('speech');
           ({ held: draft, release } = holdSnippets(rawWhisperText, snippets));
         }
       }

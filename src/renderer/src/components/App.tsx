@@ -1,4 +1,5 @@
-import { TRANSLATOR } from '../../../shared/types';
+import { GPU_WHISPER, TRANSLATOR } from '../../../shared/types';
+import { getModelSpec } from '../../../shared/models';
 import { NO_USAGE, type UsageStats } from '../../../shared/stats';
 import { Profiles, type ProfileDraft } from './Profiles';
 import { effectiveSettings, writingPatch } from '../../../shared/profiles';
@@ -67,6 +68,7 @@ export function App() {
   const [failed, setFailed] = useState(false);
   const [downloading, setDownloading] = useState<ModelId | null>(null);
   const [progress, setProgress] = useState<DownloadProgressEvent | null>(null);
+  const [upgrading, setUpgrading] = useState<ModelId[]>([]);
   const t = textFor(settings.uiLanguage);
   const labels = {
     history: t('Ana sayfa', 'Home'),
@@ -153,6 +155,7 @@ export function App() {
       }),
       api.onHistoryChanged(setHistory),
       api.onStats(setStats),
+      api.onSystemChanged(() => void refresh()),
       api.onNavigateTab(setActive),
       api.onModelProgress(setProgress),
       api.onHudState((h) => {
@@ -234,12 +237,13 @@ export function App() {
     return () => window.removeEventListener('keydown', abort);
   }, [busy]);
 
-  async function download(id: ModelId) {
+  async function download(id: ModelId): Promise<boolean> {
     setNotice('');
     setProgress(null);
     setDownloading(id);
     try {
       setModels(await api.downloadModel(id));
+      if (id === GPU_WHISPER) await update({ whisperModel: GPU_WHISPER });
       if (id === TRANSLATOR) {
         const latest = await api.getSettings();
         await update({
@@ -247,6 +251,7 @@ export function App() {
           profiles: latest.profiles.map((p) => ({ ...p, translation: 'source' })),
         });
       }
+      return true;
     } catch {
       setNotice(
         t(
@@ -254,10 +259,31 @@ export function App() {
           'Download failed. Check your connection and free space.',
         ),
       );
+      return false;
     } finally {
       setDownloading(null);
     }
   }
+
+  // What this computer is missing for the best result: always the translator, and the speech model
+  // for the graphics card when there is a card.
+  const wanted = ([TRANSLATOR, ...(caps?.graphics ? [GPU_WHISPER] : [])] as ModelId[]).filter(
+    (id) => models.some((m) => m.id === id && !m.downloaded),
+  );
+  async function upgrade() {
+    setUpgrading(wanted);
+    for (const id of wanted) if (!(await download(id))) break;
+    setUpgrading([]);
+  }
+  const upgradeProgress = () => {
+    const bytes = (id: ModelId) => getModelSpec(id).file?.bytes ?? 0;
+    const total = upgrading.reduce((sum, id) => sum + bytes(id), 0);
+    const done = upgrading
+      .slice(0, Math.max(0, upgrading.indexOf(downloading as ModelId)))
+      .reduce((sum, id) => sum + bytes(id), 0);
+    const now = progress?.modelId === downloading ? (progress?.loaded ?? 0) : 0;
+    return total ? Math.min(100, ((done + now) / total) * 100) : 0;
+  };
 
   const llmReady =
     settings.editor !== 'qwen' ||
@@ -440,7 +466,7 @@ export function App() {
                   translatorReady: canTranslateText,
                   translatorName,
                 }}
-                installTranslator={() => download(TRANSLATOR)}
+                installTranslator={async () => void (await download(TRANSLATOR))}
                 settings={visible}
                 update={editWriting}
                 model={whisper?.name ?? 'Whisper'}
@@ -469,14 +495,19 @@ export function App() {
                 open={openTab}
                 refreshCaps={refresh}
                 upgrade={
-                  translatorReady
-                    ? undefined
-                    : {
-                        start: () => download(TRANSLATOR),
-                        running: downloading === TRANSLATOR,
+                  wanted.length || upgrading.length
+                    ? {
+                        start: upgrade,
+                        running: upgrading.length > 0,
                         blocked: !!downloading,
-                        progress: progress?.modelId === TRANSLATOR ? progress : null,
+                        percent: upgradeProgress(),
+                        bytes: (upgrading.length ? upgrading : wanted).reduce(
+                          (sum, id) => sum + (getModelSpec(id).file?.bytes ?? 0),
+                          0,
+                        ),
+                        graphics: caps.graphics?.name,
                       }
+                    : undefined
                 }
                 save={settings.saveHistory}
                 insert={(text) => {
@@ -498,7 +529,8 @@ export function App() {
             {active === 'snippets' && <Snippets {...{ settings, update }} />}
             {active === 'models' && (
               <ModelManager
-                {...{ models, downloading, progress, download, caps, busy }}
+                {...{ models, downloading, progress, caps, busy }}
+                download={async (id) => void (await download(id))}
                 settings={visible}
                 update={editWriting}
                 remove={async (id) => setModels(await api.deleteModel(id))}

@@ -99,6 +99,7 @@ const api: SozyazApi = {
     subscribe('dictation:result', listener),
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) =>
     subscribe('history:changed', listener),
+  onSystemChanged: (listener) => subscribe('system:changed', listener),
   onStats: (listener) => subscribe('stats:changed', listener),
   onNavigateTab: (listener: (tab: AppTabId) => void) => subscribe('app:navigate-tab', listener),
 };

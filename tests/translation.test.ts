@@ -71,6 +71,24 @@ describe('Turkish-first translation', () => {
       { reason: 'negation-lost', source: 'Dosyayı değiştirme.', output: 'Change the file.' },
     ]);
   });
+  it.each([
+    ['LLM cevabını stream et, token limitini aşma.', 'Streaming exceeds the token limit.'],
+    ["Main branch'ine push etme.", 'Push to the main branch.'],
+    ['Force push etme, önce bana sor.', 'Force push, ask me first.'],
+    ['Bu dosyaya dokunma.', 'Touch this file.'],
+    ['Testleri eklemeyi unutma.', 'Forget to add the tests.'],
+  ])('holds a prohibition that came out as an order: %s', (source, english) => {
+    expect(reviewReason(source, english)).toBe('negation-lost');
+  });
+  it.each([
+    ["Main branch'ine push etme.", "Don't push to the main branch."],
+    ['Token limitini aşma.', 'Stay within the token limit without exceeding it.'],
+    ['Deploy etme işlemi uzun sürüyor.', 'The deployment takes a long time.'],
+    ['İşletme sayfasını düzelt.', 'Fix the business page.'],
+    ['Yönetme.', 'Managing.'],
+  ])('accepts %s', (source, english) => {
+    expect(reviewReason(source, english)).toBeUndefined();
+  });
   it('reports each flagged sentence of every paragraph', async () => {
     const notes: ReviewNote[] = [];
     await translateSource(

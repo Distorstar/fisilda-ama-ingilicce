@@ -164,8 +164,9 @@ function take(values: string[], value: string) {
   return index >= 0;
 }
 
-const negativeStems = /(?:sil|değiştir|kaldır|ekle|gönder|yaz|yap|çalıştır|göster|kullan|boz)m[ae]/u
-  .source;
+const negativeStems =
+  /(?:sil|değiştir|kaldır|ekle|gönder|yaz|yap|çalıştır|göster|kullan|boz|dokun|unut|güncelle|oluştur|durdur|kapat|bırak|(?<!\p{L})(?:et|aş|at|aç|geç|koy|kır|ver))m[ae]/u
+    .source;
 // A verbal noun ("silme işlemi") is followed by its head noun; a prohibition by
 // punctuation, a conjunction or a word that cannot head a compound.
 const mustNegatePattern = new RegExp(

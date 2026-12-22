@@ -18,6 +18,8 @@ describe('technical terms in Turkish speech', () => {
     ["useEffect hukuku'nu kaldır.", "useEffect hook'unu kaldır."],
     ["Cloud'a bu promptu ver.", "Claude'a bu prompt'u ver."],
     ['web soket bağlantısı koptu', 'WebSocket bağlantısı koptu'],
+    ['cevabı stream at, limiti aşma', 'cevabı stream et, limiti aşma'],
+    ['bir commit at ve log atma', 'bir commit at ve log atma'],
   ])('%s', (heard, written) => expect(technicalTerms(heard, true)).toBe(written));
 
   it.each([

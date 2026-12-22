@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { OLD_TRANSLATOR, TRANSLATOR, type TranslationInfo } from '../src/shared/types';
+import { GPU_WHISPER, OLD_TRANSLATOR, TRANSLATOR, type TranslationInfo } from '../src/shared/types';
 
 const state = vi.hoisted(() => ({
   tmp: '',
@@ -30,6 +30,16 @@ vi.mock('onnxruntime-node', () => ({
   Tensor: class {},
 }));
 vi.mock('@huggingface/transformers', () => ({ env: {}, pipeline }));
+const card = vi.hoisted(() => ({
+  load: vi.fn(),
+  text: vi.fn(),
+  gpu: { name: 'Test RTX', api: 'Vulkan' } as { name: string; api: string } | undefined,
+}));
+vi.mock('../src/main/ml/speech', () => ({ loadSpeech: card.load }));
+vi.mock('../src/main/ml/runtime', () => ({
+  runtime: async () => ({ gpu: card.gpu }),
+  loadText: card.text,
+}));
 
 state.tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sozyaz-worker-'));
 afterAll(() => fs.rmSync(state.tmp, { recursive: true, force: true }));
@@ -161,6 +171,112 @@ describe('worker device fallback', () => {
   });
 });
 
+describe('worker graphics card', () => {
+  const take = {
+    type: 'transcribe-and-clean',
+    samplesBuffer: new Float32Array(16000).fill(0.1).buffer,
+    lowEnergy: false,
+    mode: 'tr-to-en',
+    translation: 'source',
+    translationModel: TRANSLATOR,
+    translationCacheDir: 'models',
+    tone: 'natural',
+    selfCorrections: true,
+    sameLanguageSource: 'turkish',
+    cleanupTier: 'rules-only',
+    whisperModel: GPU_WHISPER,
+    whisperCacheDir: 'models',
+    spareWhisper: { id: 'onnx-community/whisper-medium-ONNX', cacheDir: 'spare' },
+    cleanupLlmModel: 'onnx-community/Qwen2.5-0.5B-Instruct',
+    llmDownloaded: false,
+    technical: true,
+    terms: [],
+    snippets: [],
+  };
+  const translated = { complete: vi.fn(async () => 'Merge the branch.'), dispose: vi.fn() };
+  beforeEach(() => {
+    card.load.mockReset();
+    card.text.mockReset().mockResolvedValue(translated);
+    translated.complete.mockClear();
+  });
+
+  it('listens on the card and translates the corrected Turkish', async () => {
+    const transcribe = vi.fn(async () => 'Brenci mörç et.');
+    card.load.mockResolvedValue({ transcribe, dispose: vi.fn() });
+    const reply = await request(take);
+    expect(reply).toMatchObject({
+      ok: true,
+      result: { correctedSource: "Branch'i merge et.", finalText: 'Merge the branch.' },
+    });
+    expect(card.load).toHaveBeenCalledWith(expect.stringContaining('ggml-large-v3-turbo-q5_0.bin'));
+    expect(transcribe).toHaveBeenCalledWith(
+      expect.any(Float32Array),
+      'turkish',
+      expect.stringContaining('pull request'),
+    );
+    expect(translated.complete).toHaveBeenCalledWith(
+      expect.stringContaining("Branch'i merge et."),
+      expect.any(Number),
+    );
+    expect(pipeline).not.toHaveBeenCalled();
+    expect(backends()).toEqual(['vulkan']);
+    expect((reply.result as TranslationInfo).timing).toEqual({
+      speech: expect.any(Number),
+      translation: expect.any(Number),
+    });
+  });
+
+  it('listens again without the hint when Whisper reads it back', async () => {
+    const transcribe = vi
+      .fn()
+      .mockResolvedValueOnce("Commit'ten sonra pull request aç, frontend'i Vercel'e deploy et.")
+      .mockResolvedValueOnce('Testleri yaz.');
+    card.load.mockResolvedValue({ transcribe, dispose: vi.fn() });
+    expect(await request(take)).toMatchObject({ result: { rawWhisperText: 'Testleri yaz.' } });
+    expect(transcribe.mock.calls[1][2]).toBe('');
+  });
+
+  it('translates on the CPU when the card has no room for the translator', async () => {
+    card.load.mockResolvedValue({
+      transcribe: vi.fn(async () => 'Testleri yaz.'),
+      dispose: vi.fn(),
+    });
+    const full = {
+      complete: vi.fn().mockRejectedValue(new Error('out of memory')),
+      dispose: vi.fn(async () => {}),
+    };
+    card.text.mockReset().mockResolvedValueOnce(full).mockResolvedValue(translated);
+    expect(await request(take)).toMatchObject({ result: { finalText: 'Merge the branch.' } });
+    expect(full.dispose).toHaveBeenCalledOnce();
+    expect(card.text.mock.calls.map((call) => call[3])).toEqual([true, false]);
+  });
+
+  it.each([
+    ['no card is usable', () => card.load.mockResolvedValue(undefined)],
+    ['the driver fails to load', () => card.load.mockRejectedValue(new Error('device lost'))],
+    [
+      'the card fails mid-take',
+      () =>
+        card.load.mockResolvedValue({
+          transcribe: vi.fn().mockRejectedValue(new Error('device lost')),
+          dispose: vi.fn(async () => {}),
+        }),
+    ],
+  ])('falls back to the bundled model when %s, and stays there', async (_, arrange) => {
+    arrange();
+    pipeline.mockResolvedValue(asr(() => ({ text: 'Testleri yaz.' })));
+    expect(await request(take)).toMatchObject({
+      ok: true,
+      result: { rawWhisperText: 'Testleri yaz.' },
+    });
+    expect(pipeline.mock.calls[0][1]).toBe('onnx-community/whisper-medium-ONNX');
+    // The 8-bit model never goes to a graphics card.
+    expect(devices()).toEqual(['cpu']);
+    await request(take);
+    expect(card.load).toHaveBeenCalledOnce();
+  });
+});
+
 describe('worker download progress', () => {
   function libraryEvents() {
     const files = { 'config.json': 251, 'onnx/model.onnx': 300_000 };
@@ -200,7 +316,7 @@ describe('worker download progress', () => {
     return events;
   }
 
-  it.each([whisper, TRANSLATOR, 'onnx-community/Qwen2.5-0.5B-Instruct'])(
+  it.each([whisper, OLD_TRANSLATOR, 'onnx-community/Qwen2.5-0.5B-Instruct'])(
     'forwards only throttled progress then one ready for %s',
     async (id) => {
       const emitted = libraryEvents();

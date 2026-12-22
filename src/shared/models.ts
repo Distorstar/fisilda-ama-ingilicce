@@ -1,4 +1,4 @@
-import { ACCURATE_WHISPER, OLD_TRANSLATOR, TRANSLATOR } from './types';
+import { GPU_WHISPER, OLD_TRANSLATOR, TRANSLATOR } from './types';
 import type { CleanupLlmModelId, ModelId, ModelSpec, TranslatorId, WhisperModelId } from './types';
 
 export const MODEL_SPECS: ModelSpec[] = [
@@ -18,22 +18,25 @@ export const MODEL_SPECS: ModelSpec[] = [
     descriptionEn: 'Comes with the app. Turns Turkish speech into English with no extra download.',
   },
   {
-    id: ACCURATE_WHISPER,
+    id: GPU_WHISPER,
     kind: 'whisper',
     name: 'Whisper Large v3 Turbo',
-    subtitle: 'ONNX · q8 nicemlenmiş',
-    approxSizeMb: 1090,
-    recommended: false,
+    subtitle: 'GGML · q5',
+    approxSizeMb: 548,
+    recommended: true,
     sourceOnly: true,
-    revision: '360ebcde2559d60bb474678be3c1de9ef347d01a',
-    dtype: {
-      encoder_model: 'q8',
-      decoder_model_merged: 'q8',
+    gpu: true,
+    dtype: 'q5',
+    file: {
+      url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin',
+      name: 'ggml-large-v3-turbo-q5_0.bin',
+      bytes: 574041195,
+      sha256: '394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2',
     },
     description:
-      'Daha büyük bir tanıma modeli. Gürültülü ortamda veya hızlı konuşurken deneyin. Daha yavaş olabilir. İngilizce için Hy-MT3 gerekir.',
+      'Ekran kartında çalışır: NVIDIA, AMD ve Intel’de Vulkan, Mac’te Metal. En hızlı ve en doğru seçenek. İngilizce için Hy-MT3 gerekir.',
     descriptionEn:
-      'A larger recognition model. Try it in noisy rooms or if you speak fast. It can be slower, and needs Hy-MT3 for English.',
+      'Runs on your graphics card: Vulkan for NVIDIA, AMD and Intel, Metal on a Mac. The fastest and most accurate option. Needs Hy-MT3 for English.',
   },
   {
     id: 'onnx-community/whisper-small',
@@ -67,12 +70,16 @@ export const MODEL_SPECS: ModelSpec[] = [
     id: TRANSLATOR,
     kind: 'translation',
     name: 'Hy-MT3 · TR → EN',
-    subtitle: 'ONNX · q4f16 nicemlenmiş',
-    approxSizeMb: 1085,
+    subtitle: 'GGUF · Q4_K_M',
+    approxSizeMb: 1286,
     recommended: true,
-    dtype: 'q4f16',
-    // Published by a volunteer, so the exact reviewed version is pinned.
-    revision: 'bbd5b9b1774028a4da4a780fffc3826b069f8227',
+    dtype: 'Q4_K_M',
+    file: {
+      url: 'https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF/resolve/02969629feae5b30a9c084179517a5de188f8862/Hy-MT3-1.8B-Q4_K_M.gguf',
+      name: 'Hy-MT3-1.8B-Q4_K_M.gguf',
+      bytes: 1348432160,
+      sha256: 'bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942',
+    },
     description:
       'Türkçe metni İngilizceye çevirir. Teknik terimleri ve ürün adlarını korur, ne istediğinizi değiştirmez.',
     descriptionEn:

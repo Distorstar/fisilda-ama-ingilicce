@@ -6,7 +6,7 @@ import { existsSync, mkdirSync } from 'node:fs';
 import { textFor, modeLabel } from '../shared/text';
 import { audioSamples, clearedByCommand, Dictation, LastDictation } from './dictation';
 import { boundedText, check, checkPreview, knownModel } from './validation';
-import { isTranslator, needsTranslator } from '../shared/models';
+import { getModelSpec, isTranslator, needsTranslator } from '../shared/models';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { app, BrowserWindow, clipboard, ipcMain, nativeTheme, screen, session } from 'electron';
@@ -412,6 +412,30 @@ function handleHotkeyAction(action: HotkeyAction): void {
   }
 }
 
+/**
+ * The first run on a graphics card compiles its programs, which can take longer than a whole
+ * dictation. Get that over with before anyone is waiting.
+ */
+function warmGraphics(): void {
+  const settings = effectiveSettings(store.getSettings());
+  if (IS_SMOKE_TEST || !mlService.graphics || !getModelSpec(settings.whisperModel).gpu) return;
+  if (isRecording || isProcessing) return;
+  void mlService
+    .prepareWhisper(settings.whisperModel)
+    .then((ready) => (ready ? mlService.translateAhead(settings) : undefined))
+    .catch(() => undefined);
+}
+
+function detectGraphics(): void {
+  void mlService
+    .findGraphics()
+    .then(() => {
+      sendToMain('system:changed', undefined);
+      warmGraphics();
+    })
+    .catch(() => undefined);
+}
+
 async function applySettingsPatch(
   patch: Partial<AppSettings>,
   options: { showModeHudToast?: boolean; program?: string } = {},
@@ -442,6 +466,8 @@ async function applySettingsPatch(
     }
   }
   mlService.engine.configure(updated);
+  if (patch.acceleration) detectGraphics();
+  else if (patch.whisperModel || patch.translation) warmGraphics();
   if (patch.theme) nativeTheme.themeSource = updated.theme;
   if (patch.bar !== undefined && !isRecording && !isProcessing && !hideHudTimer) restHud();
   if (patch.warmMicrophone !== undefined || patch.microphoneDeviceId !== undefined)
@@ -473,6 +499,7 @@ async function buildCapabilitiesPayload() {
   const diag = hotkeyManager.getDiagnostics();
   return {
     speechBackend: mlService.engine.backend,
+    graphics: mlService.graphics,
     packaged: app.isPackaged,
     unavailableShortcuts: hotkeyManager.unavailableShortcuts,
     settingsIssue: store.issue,
@@ -940,6 +967,7 @@ function registerIpcHandlers(): void {
         correctedSource: result.correctedSource,
         needsReview: result.needsReview,
         review: result.review,
+        timing: result.timing,
         directFallback: result.directFallback,
         editorFallback: result.editorFallback,
         finalText: result.finalText,
@@ -1424,6 +1452,7 @@ async function bootstrap(): Promise<void> {
       lastDictationText: last.text,
     });
     hotkeyManager.init(false);
+    detectGraphics();
   } else {
     hotkeyManager.init(true);
     await runSmokeTest();

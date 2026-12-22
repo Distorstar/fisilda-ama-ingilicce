@@ -8,7 +8,24 @@ directories:
 files:
   - "out/**"
   - "package.json"
+  - "!{src,tests,docs,scripts,build,release,bundled-models,.github}/**"
   - "!node_modules/.cache/**"
+  # Browser builds of the engine. The app runs the native one.
+  - "!**/onnxruntime-web/dist/*.wasm"
+  - "!**/onnxruntime-web/dist/**/*.map"
+  # Graphics cards are driven through Vulkan and Metal. The CUDA builds would add 700 MB and only
+  # work next to NVIDIA's own toolkit.
+  - "!**/@fugood/node-whisper-*-cuda/**"
+  - "!**/@fugood/node-whisper-*-snapdragon/**"
+  - "!**/@fugood/node-whisper-wasm/**"
+  - "!**/@fugood/whisper.node/src/**"
+  - "!**/@node-llama-cpp/*-cuda/**"
+  - "!**/@node-llama-cpp/*-cuda-ext/**"
+  - "!**/onnxruntime-node/bin/napi-v6/linux/x64/libonnxruntime_providers_*.so"
+  # Sources that are only needed to compile llama.cpp from scratch.
+  - "!**/node-llama-cpp/llama/gitRelease.bundle"
+  - "!**/node-llama-cpp/llama/xpack/**"
+  - "!**/node-llama-cpp/llama/{addon,cmake,patches,profiles,toolchains}/**"
 extraResources:
   - from: "docs/SILERO-LICENSE.txt"
     to: "SILERO-LICENSE.txt"
@@ -28,6 +45,9 @@ asarUnpack:
   - "**/uiohook-napi/**"
   - "**/sharp/**"
   - "**/@img/**"
+  - "**/node-llama-cpp/**"
+  - "**/@node-llama-cpp/**"
+  - "**/@fugood/**"
 win:
   target:
     - target: nsis
@@ -46,6 +66,7 @@ win:
     - "!**/@img/sharp-linux-*/**"
     - "!**/@img/sharp-libvips-linux-*/**"
     - "!**/@img/sharp-darwin-*/**"
+    - "!**/@node-llama-cpp/win-arm64/**"
 nsis:
   artifactName: "Sozyaz-Setup-${version}-win-${arch}.${ext}"
   oneClick: false
@@ -80,5 +101,8 @@ linux:
     - "!**/@img/sharp-darwin-*/**"
     - "!**/@img/sharp-libvips-darwin-*/**"
     - "!**/@img/sharp-win32-*/**"
+    - "!**/@node-llama-cpp/linux-arm*/**"
+    - "!**/@node-llama-cpp/linux-riscv64/**"
+    - "!**/@fugood/node-whisper-linux-arm64*/**"
 deb:
   compression: gz

@@ -1,19 +1,25 @@
 # Sözyaz 0.7.0 · Denetim notları
 
-21 Aralık 2026 · Başlangıç sürümü [0d340bc](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/0d340bc)
+22 Aralık 2026 · Başlangıç sürümü [0d340bc](https://github.com/Distorstar/fisilda-ama-ingilicce/commit/0d340bc)
 
 | Alan | Değişiklik ve doğrulama |
 | --- | --- |
 | Terim kaybının nedeni | Whisper’a söz dağarcığı verilmiyordu ve önce Türkçe yolundaki OPUS-MT yazılım cümlelerini bozuyordu. “Next.js projesini Vercel’e deploy et.” doğru yazıya dökülse bile “Make the new world project a mess…” çıkıyordu. |
 | Tanıma | Türkçe yazıya dökmede Whisper’a geliştirici cümleleri ve kişisel sözlük ipucu olarak verilir. İpucu geri okunursa kayıt ipucusuz yeniden çözülür. Doğrudan İngilizce çeviride ipucu kullanılmaz: gerçek kayıtlarda “local authorities” ifadesini “local servers” yaptı. |
-| Ölçüm | Kurallar yazıldıktan sonra değiştirilmeyen 12 cümlede beklenen 45 terimin 41’i çıktı (%91, Whisper Medium + Hy-MT3). Large v3 Turbo ile 42. Doğrudan Whisper ile 36, ancak anlam birkaç cümlede tersine döndü. Ses sentetiktir (Piper, dfki). |
+| Ölçüm | Kurallar yazıldıktan sonra değiştirilmeyen 12 cümlede beklenen 45 terimin 40’ı (Whisper Medium + Hy-MT3) ve 41’i (ekran kartı için Large v3 Turbo + Hy-MT3; burada işlemcide çalıştırıldı) çıktı. Bir eksik yalnızca yazım farkıdır (“timeout” yerine “timing out”). Doğrudan Whisper ile 36, ancak anlam birkaç cümlede tersine döndü. Bir cümlede (“LLM cevabını stream et, token limitini aşma”) Whisper virgülü atladığı için çeviri hâlâ ters çıkıyor; denetim bunu yapıştırmadan durduruyor. Ses sentetiktir (Piper, dfki). |
 | Olağan konuşma | FLEURS kümesinden 20 gerçek Türkçe kayıtta kelime hata oranı ipucuyla %10,3, ipucusuz %11,0. Sessizlik, beyaz gürültü ve uğultu boş sonuç verir. |
+| Olumsuz komutlar | “Token limitini aşma” gibi bir yasak İngilizcede emre dönüşürse metin yapıştırılmadan durdurulur. Denetim “etme”, “aşma”, “dokunma”, “unutma” gibi yaygın fiilleri kapsamıyordu; eklendi. |
 | Terim sözlüğü | 172 terim, 700’den fazla yazım. 367.832 sözcüklük Türkçe sözlükle karşılaştırıldı; Türkçede anlamı olan yazımlar çıkarıldı. |
-| Uçtan uca | Paketlenmemiş Electron uygulamasının mikrofonuna 16 saniyelik üç cümle verildi. Üçü de doğru yazıldı. 4 çekirdekli sunucuda kayıt bittikten 7,6 saniye sonra hazırdı. |
+| Yavaşlığın nedeni | 8 bitlik Whisper Medium Windows’ta DirectML ile çalıştırılıyordu. DirectML bu biçimin işlemlerini desteklemediği için iş işlemciye geri dönüyordu. Çevirmen de her zaman işlemcideydi. |
+| Ekran kartı | Tanıma whisper.cpp, çeviri llama.cpp ile çalışır: NVIDIA, AMD ve Intel’de Vulkan, Mac’te Metal. Whisper’ın dinleme penceresi kaydın uzunluğuna indirilir: 12 cümlede tanıma yaklaşık 4 kat kısaldı, sonuç aynı kaldı (45 terimin 41’i). Kartın programları uygulama açılırken derlenir. Kart yoksa, sürücü yüklenemezse veya kart kayıt sırasında hata verirse kurulumla gelen Whisper Medium işlemcide çalışır; çevirmen karta sığmazsa işlemciye geçer. Bu yollar testlerle denetlenir. |
+| Ekran kartında denenen | Paketli Linux uygulaması yazılımsal bir Vulkan sürücüsüyle (llvmpipe) uçtan uca çalıştı: tanıma ve çeviri aynı süreçte Vulkan kullandı. Bu sürücü gerçek bir karttan çok daha yavaştır, hız hakkında bir şey söylemez. **Gerçek bir NVIDIA, AMD veya Intel kartta, Windows’ta ve macOS’te denenmedi; hız ölçülmedi.** |
+| Çeviri hızı | Hy-MT3 aynı 4 çekirdekli sunucunun işlemcisinde cümle başına yaklaşık 0,7 saniye sürdü. Önceki ONNX sürümü 2,3–5 saniye sürüyordu. |
+| Electron ve bellek | llama.cpp modeli işlemci için tek parça 1,2 GB’lık bir belleğe kopyalıyordu. Linux’ta Electron’un bellek yöneticisi bu isteği 2 GB’a yuvarlayıp süreci sonlandırıyordu. Model artık dosyadan yerinde okunur. Sorun yalnızca paketli uygulama denenince görüldü. |
+| Uçtan uca | Paketlenmemiş Electron uygulamasının mikrofonuna 16 saniyelik üç cümle verildi. Üçü de doğru yazıldı. 4 çekirdekli sunucuda, ekran kartı olmadan kayıt bittikten 7,6 saniye sonra hazırdı. Paketli uygulamanın açılıştan sonraki ilk diktesinde 7,6 ve 9,4 saniye ölçüldü. |
 | Komut modu ve Enter | Kısayol boş gelir. Linux X11’de gerçek uygulama ve gerçek modellerle denendi: Chromium’da seçilen metin söylenen talimatla değiştirildi, “enter’a bas” metni yapıştırıp gönderdi. Düzenleyici olarak Ollama yerine sabit yanıt veren bir sunucu kullanıldı. Windows, macOS ve Wayland denenmedi. |
 | Boştaki çubuk | 72×34 piksellik ayrı bir pencere boyutudur, altındaki uygulamayı kapatmaz. Wayland’da kapalıdır. Yalnızca Linux’ta denendi. |
-| İndirme | Modeller ayrı bir süreçte iner. Hy-MT3 ve Turbo belirli bir sürüme sabitlenmiştir. |
-| Kapsam | Linux x64 üzerinde 1.039 test, tür denetimi, derleme, başsız açılış, yaşam döngüsü, arayüz yürüyüşü ve çevrimdışı denetim geçti. Üretim bağımlılıklarının `npm audit --omit=dev` denetiminde bilinen açık yok. GPU hızlandırması denenmedi. |
+| İndirme | Modeller ayrı bir süreçte iner. Hy-MT3 ve ekran kartı için Whisper Turbo belirli bir sürüme sabitlenmiştir. Dosyanın boyutu ve SHA-256 özeti denetlenir, yarıda kalan indirme sürdürülür. |
+| Kapsam | Linux x64 üzerinde 1.065 test, tür denetimi, derleme, başsız açılış, yaşam döngüsü, arayüz yürüyüşü ve çevrimdışı denetim geçti. Üretim bağımlılıklarının `npm audit --omit=dev` denetiminde bilinen açık yok. |
 
 [Figtree lisansı](docs/FIGTREE-LICENSE.txt) · [EB Garamond lisansı](docs/EB-GARAMOND-LICENSE.txt)
 

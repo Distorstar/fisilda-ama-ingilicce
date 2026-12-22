@@ -1,4 +1,10 @@
-import { OLD_TRANSLATOR, TRANSLATOR, type TranslationInfo } from '../../shared/types';
+import {
+  DEFAULT_SETTINGS,
+  OLD_TRANSLATOR,
+  TRANSLATOR,
+  type GraphicsInfo,
+  type TranslationInfo,
+} from '../../shared/types';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -213,8 +219,28 @@ export class MlService extends EventEmitter {
   public async prepareWhisper(id: AppSettings['whisperModel']): Promise<boolean> {
     const loc = await this.resolveModelLocation(id);
     if (!loc.downloaded || !loc.cacheRootDir) return false;
-    await this.engine.call({ type: 'load-model', modelId: id, modelCacheDir: loc.cacheRootDir });
+    await this.engine.call({
+      type: 'load-model',
+      modelId: id,
+      modelCacheDir: loc.cacheRootDir,
+      spare: await this.spareWhisper(id),
+    });
     return true;
+  }
+
+  /** The model that ships with the app stands in when the graphics card cannot be used. */
+  private async spareWhisper(id: AppSettings['whisperModel']) {
+    if (!getModelSpec(id).gpu) return undefined;
+    const spare = DEFAULT_SETTINGS.whisperModel;
+    const { cacheRootDir } = await this.resolveModelLocation(spare);
+    return cacheRootDir ? { id: spare, cacheDir: cacheRootDir } : undefined;
+  }
+
+  /** Which card the engine can use. Asked once; starting the engine takes a moment. */
+  public graphics: GraphicsInfo | null | undefined;
+  public async findGraphics(): Promise<GraphicsInfo | null> {
+    const { gpu } = await this.engine.call<{ gpu: GraphicsInfo | null }>({ type: 'graphics' });
+    return (this.graphics = gpu);
   }
 
   // Loads the translator and works through finished sentences while the user is still talking.
@@ -332,6 +358,7 @@ export class MlService extends EventEmitter {
       selfCorrections: settings.selfCorrections,
       whisperModel: settings.whisperModel,
       whisperCacheDir: whisperLoc.cacheRootDir,
+      spareWhisper: await this.spareWhisper(settings.whisperModel),
       cleanupLlmModel: settings.cleanupLlmModel,
       llmCacheDir: llmLoc.cacheRootDir,
       llmDownloaded: llmLoc.downloaded,

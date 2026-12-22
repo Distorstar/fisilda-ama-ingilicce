@@ -12,18 +12,19 @@ export type WhisperModelId =
   | 'onnx-community/whisper-base'
   | 'onnx-community/whisper-small'
   | 'onnx-community/whisper-medium-ONNX'
-  | 'onnx-community/whisper-large-v3-turbo';
+  | 'ggerganov/whisper-large-v3-turbo';
 
 export type CleanupLlmModelId =
   | 'onnx-community/Qwen2.5-0.5B-Instruct'
   | 'onnx-community/Qwen2.5-1.5B-Instruct';
 
-export const TRANSLATOR = 'konstbet/Hy-MT3-1.8B-ONNX';
+export const TRANSLATOR = 'tencent/Hy-MT3-1.8B-GGUF';
 /** Offered before 0.7. Still used by people who downloaded it, no longer offered to others. */
 export const OLD_TRANSLATOR = 'Xenova/opus-mt-tr-en';
 export type TranslatorId = typeof TRANSLATOR | typeof OLD_TRANSLATOR;
 export type ModelId = WhisperModelId | CleanupLlmModelId | TranslatorId;
-export const ACCURATE_WHISPER = 'onnx-community/whisper-large-v3-turbo';
+/** Speech recognition on the graphics card. */
+export const GPU_WHISPER = 'ggerganov/whisper-large-v3-turbo';
 
 export type ModelKind = 'whisper' | 'llm' | 'translation';
 
@@ -203,6 +204,19 @@ export interface HudPayload {
 
 export type DtypeConfig = string | Record<string, string>;
 
+/** One file from Hugging Face, pinned to a version and checked after the download. */
+export interface ModelFile {
+  url: string;
+  name: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface GraphicsInfo {
+  name: string;
+  api: 'Vulkan' | 'Metal';
+}
+
 export interface ModelSpec {
   id: ModelId;
   kind: ModelKind;
@@ -211,8 +225,10 @@ export interface ModelSpec {
   approxSizeMb: number;
   recommended: boolean;
   dtype: DtypeConfig;
-  /** Exact Hugging Face version to download. */
-  revision?: string;
+  /** Runs on whisper.cpp or llama.cpp. Models without it are ONNX folders. */
+  file?: ModelFile;
+  /** Only worth using with a graphics card. */
+  gpu?: boolean;
   /** Listed only while it is on disk. */
   retired?: boolean;
   /** Writes down speech but cannot translate it. */
@@ -260,6 +276,8 @@ export interface HistoryEntry {
 }
 
 export interface SystemCapabilities {
+  /** The card used for AI. Undefined until the engine has looked, null when there is none. */
+  graphics?: GraphicsInfo | null;
   speechBackend?: string;
   unavailableShortcuts?: QuickKey[];
   packaged?: boolean;
@@ -305,7 +323,14 @@ export interface ReviewNote {
   output: string;
 }
 
+/** Where the waiting time went, in milliseconds. */
+export interface Timing {
+  speech: number;
+  translation: number;
+}
+
 export interface TranslationInfo {
+  timing?: Timing;
   correctedSource?: string;
   needsReview?: boolean;
   review?: ReviewNote[];
@@ -394,6 +419,7 @@ export interface SozyazApi {
   onModelProgress: (listener: (event: DownloadProgressEvent) => void) => () => void;
   onDictationResult: (listener: (result: DictationCompletedEvent) => void) => () => void;
   onHistoryChanged: (listener: (entries: HistoryEntry[]) => void) => () => void;
+  onSystemChanged: (listener: () => void) => () => void;
   onStats: (listener: (stats: UsageStats) => void) => () => void;
   onNavigateTab: (listener: (tab: AppTabId) => void) => () => void;
 }

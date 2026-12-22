@@ -338,6 +338,8 @@ export function DictateStudio({
   useEffect(() => {
     if (draft) setUndo('');
   }, [draft]);
+  const seconds1 = (ms: number) =>
+    (ms / 1000).toLocaleString(settings.uiLanguage, { maximumFractionDigits: 1 });
   const title = processing
     ? t('İşleniyor…', 'Processing…')
     : !ready
@@ -429,6 +431,13 @@ export function DictateStudio({
                   maximumFractionDigits: 1,
                 })}{' '}
                 {t('sn', 's')}
+                {result.timing && result.timing.translation > 0 && (
+                  <small>
+                    {' '}
+                    ({t('tanıma', 'speech')} {seconds1(result.timing.speech)} ·{' '}
+                    {t('çeviri', 'translation')} {seconds1(result.timing.translation)})
+                  </small>
+                )}
               </summary>
               <p>
                 <b>
@@ -574,8 +583,8 @@ export function DictateStudio({
                   {downloading
                     ? t('İndiriliyor…', 'Downloading…')
                     : t(
-                        'Daha doğru çeviri: Hy-MT3 indir (1,1 GB)',
-                        'More accurate: download Hy-MT3 (1.1 GB)',
+                        'Daha doğru çeviri: Hy-MT3 indir (1,3 GB)',
+                        'More accurate: download Hy-MT3 (1.3 GB)',
                       )}
                 </button>
               )}

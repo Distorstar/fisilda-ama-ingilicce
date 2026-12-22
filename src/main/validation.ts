@@ -206,7 +206,12 @@ export function readSettings(
     out.repaired = true;
   };
   const result = { ...base };
-  for (const [key, raw] of Object.entries(input)) {
+  for (const [key, given] of Object.entries(input)) {
+    // Test builds of 0.7 knew this model under its ONNX name.
+    const raw =
+      !strict && key === 'whisperModel' && given === 'onnx-community/whisper-large-v3-turbo'
+        ? DEFAULT_SETTINGS.whisperModel
+        : given;
     const known = Object.hasOwn(validators, key);
     if (!strict && known && Array.isArray(raw) && Object.hasOwn(stored, key)) {
       Object.assign(result, { [key]: stored[key as keyof typeof stored](raw, repair) });

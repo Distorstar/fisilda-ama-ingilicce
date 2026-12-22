@@ -7,6 +7,7 @@ import {
   parseAccelerator,
 } from '../../../shared/hotkeys';
 import {
+  GPU_WHISPER,
   QUICK_KEYS,
   type QuickKey,
   type AppSettings,
@@ -682,9 +683,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   }
                 >
                   <option value="auto">
-                    {t('Otomatik', 'Automatic')} ·{' '}
-                    {platform === 'darwin' ? 'Core ML' : platform === 'win32' ? 'DirectML' : 'CUDA'}{' '}
-                    / CPU
+                    {capabilities?.graphics
+                      ? capabilities.graphics.name + ' · ' + capabilities.graphics.api
+                      : t('Otomatik', 'Automatic')}
                   </option>
                   <option value="cpu">{t('Yalnızca CPU', 'CPU only')}</option>
                 </select>
@@ -709,6 +710,22 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 </select>
               </label>
             </div>
+            <p>
+              {capabilities?.graphics
+                ? settings.whisperModel === GPU_WHISPER
+                  ? t(
+                      'Konuşma tanıma ve çeviri ekran kartınızda çalışır. Kart kullanılamazsa işlemciye geçilir.',
+                      'Speech recognition and translation run on your graphics card. If it is unavailable, the CPU takes over.',
+                    )
+                  : t(
+                      'Ekran kartınız hazır. Kullanmak için Modeller’den Whisper Large v3 Turbo’yu indirin.',
+                      'Your graphics card is ready. Download Whisper Large v3 Turbo in Models to use it.',
+                    )
+                : t(
+                    'NVIDIA, AMD ve Intel ekran kartları Vulkan ile, Mac’ler Metal ile kullanılır. Bu bilgisayarda uygun bir kart bulunamadı.',
+                    'NVIDIA, AMD and Intel cards are used through Vulkan, Macs through Metal. No suitable card was found on this computer.',
+                  )}
+            </p>
             {toggle(
               'incremental',
               t('Konuşurken yazıya çevir', 'Transcribe while speaking'),

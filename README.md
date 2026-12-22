@@ -10,7 +10,7 @@
 
 1. İmleci bir sohbet kutusuna veya metin alanına koyun. **Ctrl + Alt** tuşlarını basılı tutup konuşun. macOS’te **Control + Option** kullanın.
 2. Tuşları bırakın. Metin odaktaki alana yapıştırılır. İşlem bitene kadar aynı alanda kalın.
-3. **Ana sayfa**’daki **İndir ve kullan** düğmesine basın. Hy-MT3 çeviri modeli bir kez iner (1,1 GB). İndirme sürerken dikte edebilirsiniz.
+3. **Ana sayfa**’daki **İndir ve kullan** düğmesine basın. Hy-MT3 çeviri modeli bir kez iner (1,3 GB). Ekran kartınız varsa kart için hazırlanmış Whisper Large v3 Turbo da iner (toplam 1,9 GB). İndirme sürerken dikte edebilirsiniz.
 
 Üçüncü adım isteğe bağlıdır ama teknik konuşmada farkı o yaratır. Model yokken Whisper duyduğunu doğrudan İngilizceye çevirir ve terimler sık sık kaybolur. Model varken Sözyaz önce Türkçenizi yazıya döker, terimleri düzeltir, sonra çevirir.
 
@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | Redux store’unu kaldırıp context provider kullan. | Use the Redux store and use the context provider. | Remove the Redux store and use a context provider. |
 | CORS hatası alıyorum, header’ları kontrol et. | I take the core error, check the headers. | I’m getting a CORS error; check the headers. |
-| LLM cevabını stream et, token limitini aşma. | LLM answer is to exceed the limit of StreamEdToken. | Stream the LLM response, don’t exceed the token limit. |
+| AWS Lambda fonksiyonu timeout veriyor. | AWS gives the function Timeout. | The AWS Lambda function is timing out. |
 
 Örnekler sentetik bir Türkçe sesle alındı. Doğruluk konuşmaya ve mikrofona bağlıdır. Sayıları, olumsuz ifadeleri ve komutları kontrol edin. Ölçümler [denetim notlarında](AUDIT.md).
 
@@ -30,6 +30,12 @@
 | Çeviri veya aynı dil | Ctrl + Alt + M ya da ana sayfadaki seçim. Aynı dil modunda Türkçe, İngilizce veya otomatik algılama kullanılabilir. |
 | Söylediğim hâli | Geçmişteki bir kaydın altında, düzenlenmeden önceki metin durur. |
 | Sekmeler | Ctrl veya Cmd ile birlikte 1–7 tuşları. |
+
+## Ekran kartı
+
+Sözyaz ekran kartınızı kendisi bulur. NVIDIA, AMD ve Intel kartlar **Vulkan**, Mac’ler **Metal** ile çalışır. Ekran kartı sürücüsünden başka bir şey kurmanız gerekmez. CUDA kullanılmaz: NVIDIA’nın ayrı kitaplıklarını ister ve yeni sürümleri GTX 10 serisini desteklemez.
+
+Kart **Ayarlar → Ses ve hız → Donanım hızlandırması** altında adıyla görünür. Kart kullanılamazsa Sözyaz işlemciye geçer ve kurulumla gelen Whisper Medium’u kullanır. **Son dikte** satırı tanıma ve çevirinin kaç saniye sürdüğünü ayrı ayrı gösterir.
 
 ## Sözlük ve kısa metinler
 
@@ -87,7 +93,7 @@ Uzun bir istemi parça parça konuşmak için **Karalama**’yı açın. Her kay
 - Geçmiş varsayılan olarak açıktır. En fazla 200 metin yerel diskte şifrelenmeden saklanır. Kapatmak yeni kayıtları durdurur. Mevcut kayıtları silmek için **Ana sayfa → Tümünü sil** seçeneğini kullanın. Ses dosyası oluşturulmaz. İstem çerçevesi eklenen dikteler, tekrar yapıştırılabilmeleri için gönderilen hâliyle de kaydedilir. Geçmiş ekranı çerçevesiz metni gösterir.
 - Ayar dosyası bozulursa Sözyaz varsayılan ayarlarla ve dikte geçmişi kapalı açılır. Dosyanın yalnızca bir bölümü okunamazsa o ayarlar atlanır veya sıfırlanır. İki durumda da özgün dosya settings.json.corrupt adıyla saklanır ve ekranın üstünde bir uyarı görünür. Bu dosyada profilleriniz ve sözlüğünüz bulunabilir.
 - Ayar dosyası şu anda okunamıyorsa varsayılan ayarlar yalnızca o oturumda kullanılır, dikte geçmişi kapalıdır ve değişiklikler kaydedilmez. Kayıtlı ayarlarınız silinmez. Sözyaz’ı yeniden başlatın. Sorun sürerse **Ayarlar** sekmesindeki **Varsayılana dön** düğmesi yeni bir ayar dosyası başlatır ve okunamayan dosyayı settings.json.corrupt adıyla saklar.
-- Kurulum paketleri Whisper Medium q8 modelini içerir. Hy-MT3 çevirmeni (Apache 2.0, gönüllü bir ONNX dönüşümü; sürümü sabitlenmiştir), diğer Whisper modelleri ve Qwen düzenleyicileri **Modeller** bölümünden indirilir. Whisper otomatik hızlandırmayı dener. Diğer modeller CPU kullanır. OPUS-MT yalnızca daha önce indirildiyse listelenir.
+- Kurulum paketleri Whisper Medium q8 modelini içerir. Hy-MT3 çevirmeni (Apache 2.0, Tencent’in kendi GGUF dosyası), ekran kartı için Whisper Large v3 Turbo (MIT, whisper.cpp projesinin dosyası), diğer Whisper modelleri ve Qwen düzenleyicileri **Modeller** bölümünden indirilir. İlk ikisinin sürümü sabittir ve inen dosyanın SHA-256 özeti denetlenir; yarıda kalan indirme kaldığı yerden sürer. Bu ikisi ekran kartını kullanır, diğer modeller işlemcide çalışır. OPUS-MT yalnızca daha önce indirildiyse listelenir.
 - Uygulama ilk açılışta Türkçe arayüzle ve Türkçe → İngilizce çeviriyle başlar. Fısılda’dan yükseltmelerde mevcut tercihler ve model klasörü korunur.
 
 ## Kurulum ve izinler
@@ -104,8 +110,9 @@ Uzun bir istemi parça parça konuşmak için **Karalama**’yı açın. Her kay
 
 Sözyaz types what you say, in any app. Speak Turkish and it writes English, or keep the same language. It knows developer terms, drops filler words and keeps your last correction. Recognition, translation and editing all run on your device. Choose **EN** in the lower left to switch the interface.
 
-**Get going.** Put the cursor in a text field, hold **Ctrl + Alt** (Control + Option on macOS), speak, let go. Tap instead of holding for hands-free, or click the bar at the bottom of the screen. Then press **Download and use** on the Home page. The Hy-MT3 translation model (1.1 GB, once) is optional, but it is what makes technical speech work: Sözyaz writes down your Turkish first, fixes the terms, then translates. You can keep dictating while it downloads.
+**Get going.** Put the cursor in a text field, hold **Ctrl + Alt** (Control + Option on macOS), speak, let go. Tap instead of holding for hands-free, or click the bar at the bottom of the screen. Then press **Download and use** on the Home page. The Hy-MT3 translation model (1.3 GB, once; 1.9 GB with the speech model for graphics cards) is optional, but it is what makes technical speech work: Sözyaz writes down your Turkish first, fixes the terms, then translates. You can keep dictating while it downloads.
 
+- **Graphics card.** Found automatically: NVIDIA, AMD and Intel through Vulkan, Macs through Metal. Only the graphics driver is needed. CUDA is not used, because it needs NVIDIA’s own libraries and its current releases dropped the GTX 10 series. If the card cannot be used, the CPU takes over.
 - **Dictionary.** Add project and people names. Whisper reads them before it listens. More than 170 developer terms are built in, with the way Turkish speakers say them.
 - **Snippets.** Say a short name, get the saved text, untranslated.
 - **Spoken formatting.** “index dot tsx”, “camel case user id”, “first… second…”, “new line”, “question mark”, “at two, actually three”, “never mind”.

@@ -73,8 +73,13 @@ export function ModelManager({
           <div className="row wrap">
             <b>{m.name}</b>
             {active && <span className="badge">{t('Etkin', 'Active')}</span>}
-            {m.recommended && !active && (
+            {m.recommended && !active && (!m.gpu || caps.graphics) && (
               <span className="badge new">{t('Önerilir', 'Recommended')}</span>
+            )}
+            {m.gpu && (
+              <span className="meta">
+                {caps.graphics?.name ?? t('Ekran kartı gerekir', 'Needs a graphics card')}
+              </span>
             )}
             {m.bundled && <span className="meta">{t('Dahili', 'Bundled')}</span>}
           </div>

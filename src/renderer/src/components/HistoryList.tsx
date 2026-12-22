@@ -11,7 +11,6 @@ import {
 import type {
   AppSettings,
   AppTabId,
-  DownloadProgressEvent,
   HistoryEntry,
   SystemCapabilities,
 } from '../../../shared/types';
@@ -26,7 +25,10 @@ interface Upgrade {
   start: () => Promise<void>;
   running: boolean;
   blocked: boolean;
-  progress: DownloadProgressEvent | null;
+  percent: number;
+  bytes: number;
+  /** Name of the graphics card, when there is one to use. */
+  graphics?: string;
 }
 
 interface Props {
@@ -55,19 +57,36 @@ const initial: { query: string; filter: HistoryFilter } = {
 // Outlives the component so a search survives trips to Studio and back.
 let remembered = initial;
 
-function UpgradeCard({ start, running, blocked, progress }: Upgrade) {
+function UpgradeCard({ start, running, blocked, percent: exact, bytes, graphics }: Upgrade) {
   const t = useText();
-  const percent = Math.floor(progress?.progress ?? 0);
+  const percent = Math.floor(exact);
+  const size = (language: 'tr' | 'en') =>
+    (bytes / 1e9).toLocaleString(language, { maximumFractionDigits: 1 }) + ' GB';
   return (
     <section className="hero new" id="upgrade">
       <h2>
-        {t('Teknik terimler', 'Technical terms,')} <em>{t('doğru yazılsın.', 'written right.')}</em>
+        {graphics ? (
+          <>
+            {t('Ekran kartınız', 'Put your graphics card')}{' '}
+            <em>{t('işe koyulsun.', 'to work.')}</em>
+          </>
+        ) : (
+          <>
+            {t('Teknik terimler', 'Technical terms,')}{' '}
+            <em>{t('doğru yazılsın.', 'written right.')}</em>
+          </>
+        )}
       </h2>
       <p>
-        {t(
-          'Hy-MT3 çeviri modelini bir kez indirin (1,1 GB). Sözyaz önce Türkçenizi yazıya döker, sonra ne istediğinizi bozmadan İngilizceye çevirir. Her şey cihazınızda kalır.',
-          'Download the Hy-MT3 translation model once (1.1 GB). Sözyaz then writes down your Turkish first and turns it into English without changing what you asked for. Everything stays on your device.',
-        )}
+        {graphics
+          ? t(
+              `${graphics} bulundu. Ekran kartı için hazırlanmış konuşma ve çeviri modellerini bir kez indirin (${size('tr')}). Metin çok daha çabuk yazılır, teknik terimler doğru çıkar. Her şey cihazınızda kalır.`,
+              `Found ${graphics}. Download the speech and translation models made for graphics cards once (${size('en')}). Text appears much sooner and technical terms come out right. Everything stays on your device.`,
+            )
+          : t(
+              `Hy-MT3 çeviri modelini bir kez indirin (${size('tr')}). Sözyaz önce Türkçenizi yazıya döker, sonra ne istediğinizi bozmadan İngilizceye çevirir. Her şey cihazınızda kalır.`,
+              `Download the Hy-MT3 translation model once (${size('en')}). Sözyaz then writes down your Turkish first and turns it into English without changing what you asked for. Everything stays on your device.`,
+            )}
       </p>
       {running ? (
         <div role="status">
@@ -210,7 +229,7 @@ export function HistoryList({
       {issues.length > 0 && (
         <SetupCard {...{ issues, caps, settings, open }} refresh={refreshCaps} />
       )}
-      {upgrade && translating && <UpgradeCard {...upgrade} />}
+      {upgrade && (translating || upgrade.graphics) && <UpgradeCard {...upgrade} />}
       {!entries.length && (
         <section className="hero">
           <h2>
